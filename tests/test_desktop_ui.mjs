@@ -54,10 +54,12 @@ const MODELS = [
   { id: 'openai/gpt-6-astra', name: 'OpenAI: GPT-6 Astra' }
 ]
 const PROVIDERS = [
-  { slug: 'google-vertex', name: 'Google', context_length: 1000000, min_prompt_price: 0.000008, endpoints: [{}] },
-  { slug: 'amazon-bedrock', name: 'Amazon Bedrock', context_length: 1000000, min_prompt_price: 0.000008, endpoints: [{}] },
-  { slug: 'anthropic', name: 'Anthropic', context_length: 1000000, min_prompt_price: 0.000008, endpoints: [{}, {}] }
+  { slug: 'google-vertex', name: 'Google', context_length: 1000000, min_prompt_price: 0.000008, min_completion_price: 0.00004, uptime_last_30m: 99, throughput_last_30m: null, quantizations: [], service_tiers: [], endpoint_count: 1, endpoints: [{}] },
+  { slug: 'amazon-bedrock', name: 'Amazon Bedrock', context_length: 500000, min_prompt_price: 0.00001, min_completion_price: 0.000005, uptime_last_30m: 100, throughput_last_30m: null, quantizations: ['fp8'], service_tiers: [], endpoint_count: 2, endpoints: [{}, {}] },
+  { slug: 'anthropic', name: 'Anthropic', context_length: 2000000, min_prompt_price: 0.00002, min_completion_price: 0.0001, uptime_last_30m: 0, throughput_last_30m: null, quantizations: ['fp4', 'fp8'], service_tiers: ['priority'], endpoint_count: 1, endpoints: [{}] }
 ]
+// Per-model provider overrides for the stale-pin scenario (section 5.5).
+const PROVIDERS_BY_MODEL = {}
 
 const calls = []
 const snapshot = () => ({
@@ -76,7 +78,7 @@ const rest = async (url, opts = {}) => {
   if (url.startsWith('/models')) return { ok: true, total: MODELS.length, models: MODELS }
   if (url.startsWith('/providers')) {
     const model = query('model')
-    return { ok: true, model, entry: PINS[model] || {}, providers: PROVIDERS }
+    return { ok: true, model, entry: PINS[model] || {}, providers: PROVIDERS_BY_MODEL[model] || PROVIDERS }
   }
   if (url.startsWith('/routing') && method === 'PUT') {
     if (opts.body?.entry && Object.keys(opts.body.entry).length) PINS[opts.body.model] = opts.body.entry
@@ -188,7 +190,10 @@ await waitFor(() => {
 })
 check('listed upstream providers', ['Google', 'Amazon Bedrock', 'Anthropic'].every((n) => text().includes(n)))
 check('showed the routing slug badge', text().includes('google-vertex'))
-check('showed the input price per million tokens', text().includes('$8.00/M in'), text().match(/\$[\d.]+\/M in/)?.[0] || 'none')
+check('rendered the price table headers', ['Provider', 'In $/M', 'Out $/M', 'Uptime'].every((h) => text().includes(h)))
+check('showed the input price per million tokens', text().includes('$8.00'), text().match(/In \$\/M[\s\S]{0,40}/)?.[0] || 'none')
+check('showed the output price per million tokens', text().includes('$40.00'), text().match(/Out \$\/M[\s\S]{0,40}/)?.[0] || 'none')
+check('showed uptime and quantization', text().includes('100%') && text().includes('fp4, fp8'))
 
 const providerRow = Array.from(view.container.querySelectorAll('button')).find((b) => b.textContent.includes('google-vertex'))
 fireEvent.click(providerRow)
@@ -199,6 +204,57 @@ await waitFor(() => {
 })
 check('clicking a provider checks its mark',
   Array.from(view.container.querySelectorAll('.orpp-mark')).filter((m) => m.getAttribute('data-on') === 'true').length === 1)
+
+// -- 3.5 provider table: search, sort, filters -------------------------------
+const rows = () => Array.from(view.container.querySelectorAll('.orpp-tr'))
+const firstRow = () => rows()[0]?.textContent || ''
+const providerSort = () => selects().find((s) => Array.from(s.options).some((o) => o.value === 'uptime'))
+const chipButton = (label) => Array.from(view.container.querySelectorAll('button')).find((b) => b.textContent === label)
+
+check('provider sort control rendered', Boolean(providerSort()))
+check('rows default to cheapest input price first', firstRow().includes('google-vertex'), firstRow())
+check('count line reports the visible slice', text().includes('3 of 3 providers'),
+  text().match(/\d+ of \d+ providers/)?.[0] || 'none')
+
+fireEvent.change(providerSort(), { target: { value: 'name' } })
+check('sorting by provider name reorders the table', firstRow().includes('Amazon Bedrock'), firstRow())
+fireEvent.change(providerSort(), { target: { value: 'uptime' } })
+check('sorting by uptime puts the healthiest first', firstRow().includes('amazon-bedrock'), firstRow())
+fireEvent.change(providerSort(), { target: { value: 'priceOut' } })
+check('sorting by output price reorders the table', firstRow().includes('amazon-bedrock'), firstRow())
+
+const header = (label) => Array.from(view.container.querySelectorAll('.orpp-th')).find((b) => b.textContent.startsWith(label))
+check('column headers are sort controls', Array.from(view.container.querySelectorAll('.orpp-th')).length >= 5,
+  String(view.container.querySelectorAll('.orpp-th').length))
+fireEvent.click(header('Context'))
+check('clicking the Context header sorts by context', firstRow().includes('anthropic'), firstRow())
+fireEvent.click(header('Out $/M'))
+check('clicking the Out $/M header sorts by output price', firstRow().includes('amazon-bedrock'), firstRow())
+fireEvent.click(header('In $/M'))
+check('clicking the In $/M header sorts by input price', firstRow().includes('google-vertex'), firstRow())
+check('the active column carries a direction arrow', header('In $/M').textContent.includes('▴'), header('In $/M').textContent)
+check('the active column is marked', header('In $/M').getAttribute('data-active') === 'true')
+fireEvent.change(providerSort(), { target: { value: 'price' } })
+
+const filter = Array.from(view.container.querySelectorAll('input'))
+  .find((input) => (input.getAttribute('aria-label') || '').includes('Filter'))
+check('provider filter field rendered', Boolean(filter))
+fireEvent.change(filter, { target: { value: 'anth' } })
+check('filter narrows to the matching provider', rows().length === 1 && rows()[0].textContent.includes('Anthropic'), String(rows().length))
+fireEvent.change(filter, { target: { value: 'zzz' } })
+check('a filter with no hits says so', text().includes('No providers match these filters.'))
+fireEvent.change(filter, { target: { value: '' } })
+
+fireEvent.click(chipButton('Hide 0% uptime'))
+check('hide-0%-uptime drops the dead provider',
+  rows().length === 2 && !rows().some((r) => r.textContent.includes('Anthropic')), String(rows().length))
+fireEvent.click(chipButton('Hide 0% uptime'))
+
+fireEvent.click(chipButton('Pinned only'))
+check('pinned-only shows just the ticked provider',
+  rows().length === 1 && rows()[0].textContent.includes('google-vertex'), String(rows().length))
+fireEvent.click(chipButton('Pinned only'))
+check('unfiltered again shows every provider', rows().length === 3, String(rows().length))
 
 fireEvent.change(selects()[selects().length - 1], { target: { value: 'latency' } })
 
@@ -233,6 +289,41 @@ await waitFor(() => {
 check('removing a pin deleted the overlay',
   calls.find((c) => c.method === 'DELETE').url === '/routing?model=openai%2Fgpt-6-astra',
   calls.find((c) => c.method === 'DELETE').url)
+
+// -- 5.5 a pin naming a provider this model no longer offers -----------------
+const STALE = 'meta/llama-9'
+PINS[STALE] = { only: ['together'] }
+MODELS.push({ id: STALE, name: 'Meta: Llama 9' })
+PROVIDERS_BY_MODEL[STALE] = [PROVIDERS[2]]
+
+fireEvent.click(Array.from(view.container.querySelectorAll('button')).find((b) => b.textContent.includes('Refresh')))
+await waitFor(() => {
+  if (!text().includes(STALE)) throw new Error('refreshed pin list not painted')
+})
+
+fireEvent.change(view.container.querySelector('input'), { target: { value: 'llama' } })
+await waitFor(() => {
+  if (!Array.from(view.container.querySelectorAll('button')).some((b) => b.textContent.includes(STALE))) {
+    throw new Error('model row missing')
+  }
+})
+fireEvent.click(Array.from(view.container.querySelectorAll('button')).find((b) => b.textContent.includes(STALE)))
+await waitFor(() => {
+  if (!text().includes('not available now')) throw new Error('stale provider row missing')
+})
+const staleRow = rows().find((r) => r.textContent.includes('together'))
+check('kept a stale pinned slug visible', Boolean(staleRow))
+check('flagged the stale slug as unavailable', staleRow?.getAttribute('data-unavailable') === 'true')
+check('stale slug still counts as pinned', staleRow?.getAttribute('data-pinned') === 'true')
+
+fireEvent.click(staleRow)
+fireEvent.click(Array.from(view.container.querySelectorAll('button')).find((b) => b.textContent === 'Save pin'))
+await waitFor(() => {
+  if (!calls.some((c) => c.method === 'PUT' && c.body?.model === STALE)) throw new Error('no PUT for the stale model')
+})
+const staleSave = calls.filter((c) => c.method === 'PUT' && c.body?.model === STALE).at(-1)
+check('unticking the stale slug clears the pin', JSON.stringify(staleSave.body) === JSON.stringify({ model: STALE, entry: {} }),
+  JSON.stringify(staleSave.body))
 
 cleanup()
 

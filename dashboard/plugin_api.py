@@ -30,6 +30,7 @@ HTTP 200 — a plugin handler must never raise out to the client.
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import threading
@@ -37,6 +38,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 from fastapi import APIRouter, Body, Query
@@ -47,7 +49,7 @@ router = APIRouter()
 
 OPENROUTER_API = "https://openrouter.ai/api/v1"
 HTTP_TIMEOUT = 25.0
-USER_AGENT = "hermes-openrouter-provider-picker/1.0"
+USER_AGENT = "hermes-openrouter-provider-picker/1.1"
 
 SORTS = ("price", "throughput", "latency")
 LIST_KEYS = ("only", "ignore", "order")
@@ -167,8 +169,23 @@ def _pricing_of(endpoint: dict[str, Any]) -> Optional[dict[str, Any]]:
     return out or None
 
 
+def _number(value: Any) -> Optional[float]:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number == number else None  # drop NaN
+
+
 def providers_for_model(model: str) -> dict[str, Any]:
-    """Group a model's endpoints by provider slug, priced and deduped."""
+    """Group a model's endpoints by provider slug, priced and deduped.
+
+    One provider can serve the same model several times (tiers such as
+    ``together/fast`` or quantizations such as ``fp8`` / ``fp4``), so each group
+    carries the best number across its endpoints: highest context, cheapest
+    input and output price, highest uptime and throughput, lowest latency. The
+    per-endpoint rows stay available in ``endpoints``.
+    """
     document = _endpoints(model)
     names = {}
     try:
@@ -190,31 +207,60 @@ def providers_for_model(model: str) -> dict[str, Any]:
                 "slug": slug,
                 "name": names.get(slug) or endpoint.get("provider_name") or slug,
                 "context_length": None,
+                "max_completion_tokens": None,
+                "quantizations": [],
+                "service_tiers": [],
                 "endpoints": [],
             }
             grouped[slug] = row
             order.append(slug)
+
         ctx_len = endpoint.get("context_length")
-        if isinstance(ctx_len, int) and (row["context_length"] is None or ctx_len < row["context_length"]):
+        if isinstance(ctx_len, int) and (row["context_length"] is None or ctx_len > row["context_length"]):
             row["context_length"] = ctx_len
+        max_out = endpoint.get("max_completion_tokens")
+        if isinstance(max_out, int) and (row["max_completion_tokens"] is None or max_out > row["max_completion_tokens"]):
+            row["max_completion_tokens"] = max_out
+
+        quant = endpoint.get("quantization")
+        if isinstance(quant, str) and quant and quant != "unknown" and quant not in row["quantizations"]:
+            row["quantizations"].append(quant)
+        tier = endpoint.get("service_tier")
+        if isinstance(tier, str) and tier and tier not in row["service_tiers"]:
+            row["service_tiers"].append(tier)
+
         row["endpoints"].append({
             "tag": endpoint.get("tag") or "",
+            "name": endpoint.get("name") or "",
             "context_length": ctx_len,
-            "quantization": endpoint.get("quantization"),
-            "service_tier": endpoint.get("service_tier"),
+            "quantization": quant,
+            "service_tier": tier,
             "pricing": _pricing_of(endpoint),
             "status": endpoint.get("status"),
-            "uptime_last_30m": endpoint.get("uptime_last_30m"),
+            "uptime_last_30m": _number(endpoint.get("uptime_last_30m")),
+            "throughput_last_30m": _number(endpoint.get("throughput_last_30m")),
+            "latency_last_30m": _number(endpoint.get("latency_last_30m")),
         })
 
     providers = [grouped[slug] for slug in order]
     for row in providers:
-        prices = [
-            e["pricing"]["prompt"]
-            for e in row["endpoints"]
-            if isinstance(e.get("pricing"), dict) and "prompt" in e["pricing"]
-        ]
-        row["min_prompt_price"] = min(prices) if prices else None
+        priced = [e["pricing"] for e in row["endpoints"] if isinstance(e.get("pricing"), dict)]
+        prompts = [p["prompt"] for p in priced if "prompt" in p]
+        completions = [p["completion"] for p in priced if "completion" in p]
+        uptimes = [e["uptime_last_30m"] for e in row["endpoints"] if e["uptime_last_30m"] is not None]
+        throughputs = [e["throughput_last_30m"] for e in row["endpoints"] if e["throughput_last_30m"] is not None]
+        latencies = [e["latency_last_30m"] for e in row["endpoints"] if e["latency_last_30m"] is not None]
+        row["min_prompt_price"] = min(prompts) if prompts else None
+        row["min_completion_price"] = min(completions) if completions else None
+        row["uptime_last_30m"] = max(uptimes) if uptimes else None
+        row["throughput_last_30m"] = max(throughputs) if throughputs else None
+        row["latency_last_30m"] = min(latencies) if latencies else None
+        row["endpoint_count"] = len(row["endpoints"])
+        row["tiers"] = list(row["service_tiers"])
+        # The routing slug is what only/ignore/order take; tiers are display-only.
+        row["range"] = (
+            " / ".join(dict.fromkeys([e["tag"] for e in row["endpoints"] if e["tag"]])) or row["slug"]
+        )
 
     return {
         "model": model,
@@ -318,6 +364,19 @@ def _state() -> dict[str, Any]:
     }
 
 
+@functools.lru_cache(maxsize=1)
+def _plugin_version() -> str:
+    """``version:`` from this package's own ``plugin.yaml`` — one place to bump."""
+    try:
+        text = (Path(__file__).resolve().parent.parent / "plugin.yaml").read_text(encoding="utf-8")
+    except OSError:
+        return "unknown"
+    for line in text.splitlines():
+        if line.startswith("version:"):
+            return line.split(":", 1)[1].split("#", 1)[0].strip().strip("'\"") or "unknown"
+    return "unknown"
+
+
 # ── routes ───────────────────────────────────────────────────────────────────
 
 def _fail(message: str, *, status: int = 200, **extra: Any) -> dict[str, Any]:
@@ -326,7 +385,7 @@ def _fail(message: str, *, status: int = 200, **extra: Any) -> dict[str, Any]:
 
 @router.get("/health")
 async def health() -> dict[str, Any]:
-    return {"ok": True, "plugin": "openrouter-provider-picker", "version": "1.0.0"}
+    return {"ok": True, "plugin": "openrouter-provider-picker", "version": _plugin_version()}
 
 
 @router.get("/state")

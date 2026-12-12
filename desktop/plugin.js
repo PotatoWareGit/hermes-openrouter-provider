@@ -46,10 +46,30 @@ const EN = {
   pickHint: 'Search OpenRouter’s catalog by id or name, then pick the providers.',
   noMatches: 'No models match that search.',
   noPins: 'No models pinned yet.',
+  unavailable: 'not available now',
   pinnedCount: (n) => `${n} pinned`,
   providersTitle: 'Providers serving this model',
   providersLoading: 'Loading providers…',
   providersEmpty: 'OpenRouter reported no endpoints for this model.',
+  providerFilter: 'Filter providers by name or slug…',
+  sortBy: 'Sort',
+  sortPrice: 'Price',
+  sortOutPrice: 'Output price',
+  sortContext: 'Context',
+  sortUptime: 'Uptime',
+  sortThroughput: 'Throughput',
+  sortName: 'Provider',
+  pinnedOnly: 'Pinned only',
+  hideDown: 'Hide 0% uptime',
+  noProvidersMatch: 'No providers match these filters.',
+  shownCount: (shown, total) => `${shown} of ${total} providers`,
+  colProvider: 'Provider',
+  colContext: 'Context',
+  colQuant: 'Quant',
+  colIn: 'In $/M',
+  colOut: 'Out $/M',
+  colUptime: 'Uptime',
+  endpointsCount: (n) => `${n} endpoints`,
   modeOnly: 'Only these',
   modeIgnore: 'Ignore these',
   modeHint: '“Only these” is a whitelist; “Ignore these” is a blacklist. With neither picked, the model inherits the defaults.',
@@ -65,7 +85,6 @@ const EN = {
   refresh: 'Refresh OpenRouter catalog',
   inUse: 'pinned',
   ctx: 'context',
-  perMillion: '/M in',
   writeFailed: 'Could not save to config.yaml.'
 }
 
@@ -92,6 +111,30 @@ const CSS = `
 .orpp-mark[data-on=true]{background:var(--ui-accent);border-color:var(--ui-accent);color:var(--ui-accent-foreground,var(--dt-background))}
 .orpp-prov-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .orpp-prov-meta{display:flex;align-items:center;gap:8px;color:var(--ui-text-quaternary);font-size:11px;flex-shrink:0}
+.orpp-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.orpp-chip{border:1px solid var(--ui-stroke-secondary);border-radius:999px;padding:2px 9px;font:inherit;font-size:11px;line-height:1.6;color:var(--ui-text-tertiary);background:transparent;cursor:pointer}
+.orpp-chip:hover{color:var(--ui-text-primary)}
+.orpp-chip[data-on=true]{background:var(--ui-accent);border-color:var(--ui-accent);color:var(--ui-accent-foreground,var(--dt-background))}
+.orpp-table{border:1px solid var(--ui-stroke-tertiary);border-radius:5px;overflow:hidden}
+.orpp-thead,.orpp-tr{display:grid;grid-template-columns:1.25rem minmax(0,1fr) 4.25rem 3.75rem 4.25rem 4.5rem 3.5rem;align-items:center;gap:8px;padding:5px 8px;text-align:left}
+.orpp-thead{color:var(--ui-text-quaternary);font-size:11px;border-bottom:1px solid var(--ui-stroke-tertiary)}
+.orpp-thead>span:nth-child(n+3){text-align:right}
+.orpp-thead>span:first-child{grid-column:1/2}
+.orpp-th{background:none;border:0;padding:0;font:inherit;color:inherit;cursor:pointer;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.orpp-th:hover{color:var(--ui-text-secondary)}
+.orpp-th[data-active=true]{color:var(--ui-text-secondary);font-weight:600}
+.orpp-th.orpp-num{text-align:right}
+.orpp-tbody{max-height:17rem;overflow-y:auto;overscroll-behavior:contain}
+.orpp-tr{width:100%;border:0;border-radius:0;background:transparent;font:inherit;color:inherit;cursor:pointer;border-bottom:1px solid var(--ui-stroke-tertiary)}
+.orpp-tr:last-child{border-bottom:0}
+.orpp-tr:hover{background:var(--chrome-action-hover)}
+.orpp-tr[data-pinned=true]{background:color-mix(in srgb,var(--ui-accent) 9%,transparent)}
+.orpp-tr[data-unavailable=true]{color:var(--ui-text-quaternary)}
+.orpp-cell{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-variant-numeric:tabular-nums}
+.orpp-cell-name{display:flex;align-items:center;gap:6px;min-width:0}
+.orpp-cell-name>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.orpp-num{text-align:right;color:var(--ui-text-tertiary)}
+
 .orpp-pin{display:flex;align-items:center;gap:10px;padding:5px 7px;border-radius:4px}
 .orpp-pin:hover{background:var(--chrome-action-hover)}
 .orpp-pin-model{flex:1;min-width:0;font-family:var(--font-mono,monospace);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -127,15 +170,53 @@ function entrySummary(entry) {
   return out
 }
 
-function priceLabel(perToken) {
-  if (typeof perToken !== 'number' || !Number.isFinite(perToken)) return null
+/** A per-token price as a bare dollar figure — the column header carries "$/M". */
+function moneyLabel(perToken) {
+  if (typeof perToken !== 'number' || !Number.isFinite(perToken)) return '—'
   const perMillion = perToken * 1e6
-  return perMillion >= 0.01 ? `$${perMillion.toFixed(2)}${EN.perMillion}` : `$${perMillion.toFixed(4)}${EN.perMillion}`
+  if (perMillion >= 1) return `$${perMillion.toFixed(2)}`
+  if (perMillion >= 0.01) return `$${perMillion.toFixed(3)}`
+  return `$${perMillion.toFixed(4)}`
+}
+
+function uptimeLabel(percent) {
+  if (typeof percent !== 'number' || !Number.isFinite(percent)) return '—'
+  return `${Math.round(percent)}%`
+}
+
+/** Stable sort over provider rows; nulls sort last so a missing metric never leads. */
+function sortProviderRows(rows, mode) {
+  const pick = {
+    price: (row) => row.min_prompt_price,
+    priceOut: (row) => row.min_completion_price,
+    context: (row) => row.context_length,
+    uptime: (row) => row.uptime_last_30m,
+    throughput: (row) => row.throughput_last_30m
+  }[mode]
+  const copy = [...rows]
+  if (!pick) return copy.sort((a, b) => String(a.name).localeCompare(String(b.name)))
+  const ascending = mode === 'price' || mode === 'priceOut'
+  return copy.sort((a, b) => {
+    const av = pick(a)
+    const bv = pick(b)
+    if (av == null && bv == null) return String(a.name).localeCompare(String(b.name))
+    if (av == null) return 1
+    if (bv == null) return -1
+    return ascending ? av - bv : bv - av
+  })
 }
 
 function contextLabel(tokens) {
   if (typeof tokens !== 'number' || !Number.isFinite(tokens)) return null
   return tokens >= 1000 ? `${Math.round(tokens / 1000)}K ${EN.ctx}` : `${tokens} ${EN.ctx}`
+}
+
+/** Compact context for a table cell: 1048576 -> "1M", 200000 -> "200K". */
+function contextCell(tokens) {
+  if (typeof tokens !== 'number' || !Number.isFinite(tokens) || tokens <= 0) return '—'
+  if (tokens >= 1e6) return `${(tokens / 1e6).toFixed(1).replace(/\.0$/, '')}M`
+  if (tokens >= 1000) return `${Math.round(tokens / 1000)}K`
+  return String(tokens)
 }
 
 function draftFrom(entry) {
@@ -192,16 +273,12 @@ function failure(result) {
 
 // ── pieces ───────────────────────────────────────────────────────────────────
 
-function SortSelect({ value, onChange, inherit }) {
-  const t = usePluginI18n(ID)
-  const items = inherit
-    ? [['inherit', t('inherit')], ['price', t('sortPrice')], ['throughput', t('sortThroughput')], ['latency', t('sortLatency')]]
-    : [['default', t('sortDefault')], ['price', t('sortPrice')], ['throughput', t('sortThroughput')], ['latency', t('sortLatency')]]
+function ChoiceSelect({ value, onChange, items, width = 'w-48' }) {
   return jsxs(Select, {
     value,
     onValueChange: onChange,
     children: [
-      jsx(SelectTrigger, { className: 'w-48', children: jsx(SelectValue, {}) }),
+      jsx(SelectTrigger, { className: width, children: jsx(SelectValue, {}) }),
       jsx(SelectContent, {
         children: items.map(([id, label]) => jsx(SelectItem, { value: id, children: label }, id))
       })
@@ -209,18 +286,31 @@ function SortSelect({ value, onChange, inherit }) {
   })
 }
 
+function Chip({ on, onClick, children }) {
+  return jsx('button', {
+    type: 'button',
+    className: 'orpp-chip',
+    'data-on': Boolean(on),
+    'aria-pressed': Boolean(on),
+    onClick,
+    children
+  })
+}
+
+function SortSelect({ value, onChange, inherit }) {
+  const t = usePluginI18n(ID)
+  const items = inherit
+    ? [['inherit', t('inherit')], ['price', t('sortPrice')], ['throughput', t('sortThroughput')], ['latency', t('sortLatency')]]
+    : [['default', t('sortDefault')], ['price', t('sortPrice')], ['throughput', t('sortThroughput')], ['latency', t('sortLatency')]]
+  return jsx(ChoiceSelect, { value, onChange, items })
+}
+
 function DataCollectionSelect({ value, onChange }) {
   const t = usePluginI18n(ID)
-  const items = [['default', t('dataDefault')], ['allow', t('dataAllow')], ['deny', t('dataDeny')]]
-  return jsxs(Select, {
+  return jsx(ChoiceSelect, {
     value,
-    onValueChange: onChange,
-    children: [
-      jsx(SelectTrigger, { className: 'w-48', children: jsx(SelectValue, {}) }),
-      jsx(SelectContent, {
-        children: items.map(([id, label]) => jsx(SelectItem, { value: id, children: label }, id))
-      })
-    ]
+    onChange,
+    items: [['default', t('dataDefault')], ['allow', t('dataAllow')], ['deny', t('dataDeny')]]
   })
 }
 
@@ -328,29 +418,158 @@ function FlatDefaults({ api, flat, onSaved }) {
   })
 }
 
-function ProviderRow({ provider, checked, onToggle }) {
-  const price = priceLabel(provider.min_prompt_price)
-  const context = contextLabel(provider.context_length)
+function ProviderLine({ provider, checked, onToggle }) {
+  const t = usePluginI18n(ID)
   return jsxs('button', {
     type: 'button',
-    className: 'orpp-prov',
-    'aria-pressed': checked,
+    className: 'orpp-tr',
+    'data-pinned': Boolean(checked),
+    'data-unavailable': Boolean(provider.unavailable),
+    'aria-pressed': Boolean(checked),
     onClick: onToggle,
     children: [
       jsx('span', { className: 'orpp-mark', 'data-on': checked, 'aria-hidden': true, children: checked ? jsx(icons.Check, { className: 'size-2.5' }) : null }),
-      jsx('span', { className: 'orpp-prov-name', children: provider.name }),
       jsxs('span', {
-        className: 'orpp-prov-meta',
+        className: 'orpp-cell orpp-cell-name',
+        title: provider.unavailable ? `${provider.slug} — not served for this model` : provider.range,
         children: [
+          jsx('span', { children: provider.name }),
           jsx(Badge, { variant: 'outline', size: 'xs', children: provider.slug }),
-          context ? jsx('span', { children: context }) : null,
-          price ? jsx('span', { children: price }) : null,
-          provider.endpoints?.length > 1 ? jsx('span', { children: `${provider.endpoints.length} endpoints` }) : null
+          provider.unavailable
+            ? jsx(Badge, { variant: 'muted', size: 'xs', children: t('unavailable') })
+            : provider.endpoint_count > 1
+              ? jsx('span', { className: 'orpp-hint', children: `×${provider.endpoint_count}` })
+              : null
         ]
-      })
+      }),
+      jsx('span', { className: 'orpp-cell orpp-num', children: contextCell(provider.context_length) }),
+      jsx('span', {
+        className: 'orpp-cell orpp-num',
+        title: provider.quantizations?.length ? provider.quantizations.join(', ') : undefined,
+        children: provider.quantizations?.length ? provider.quantizations.join(', ') : '—'
+      }),
+      jsx('span', { className: 'orpp-cell orpp-num', children: moneyLabel(provider.min_prompt_price) }),
+      jsx('span', { className: 'orpp-cell orpp-num', children: moneyLabel(provider.min_completion_price) }),
+      jsx('span', { className: 'orpp-cell orpp-num', children: uptimeLabel(provider.uptime_last_30m) })
     ]
   })
 }
+
+/** Slugs a pin still names that this model no longer offers — kept, so removable. */
+function staleRows(pinnedSlugs, providers) {
+  return pinnedSlugs
+    .filter((slug) => !providers.some((provider) => provider.slug === slug))
+    .map((slug) => ({
+      slug,
+      name: slug,
+      context_length: null,
+      min_prompt_price: null,
+      min_completion_price: null,
+      uptime_last_30m: null,
+      quantizations: [],
+      service_tiers: [],
+      endpoint_count: 0,
+      endpoints: [],
+      unavailable: true
+    }))
+}
+
+function ProviderPicker({ providers, pinnedSlugs, onToggle }) {
+  const t = usePluginI18n(ID)
+  const [needle, setNeedle] = useState('')
+  const [sort, setSort] = useState('price')
+  const [pinnedOnly, setPinnedOnly] = useState(false)
+  const [hideDown, setHideDown] = useState(false)
+
+  const rows = useMemo(
+    () => sortProviderRows([...providers, ...staleRows(pinnedSlugs, providers)], sort),
+    [providers, pinnedSlugs, sort]
+  )
+
+  const visible = useMemo(() => {
+    const term = needle.trim().toLowerCase()
+    return rows.filter((row) => {
+      if (pinnedOnly && !pinnedSlugs.includes(row.slug)) return false
+      if (hideDown && row.uptime_last_30m === 0) return false
+      if (!term) return true
+      return `${row.name} ${row.slug}`.toLowerCase().includes(term)
+    })
+  }, [rows, needle, pinnedOnly, hideDown, pinnedSlugs])
+
+  const sortItems = [
+    ['price', t('sortPrice')],
+    ['priceOut', t('sortOutPrice')],
+    ['context', t('sortContext')],
+    ['uptime', t('sortUptime')],
+    ['throughput', t('sortThroughput')],
+    ['name', t('sortName')]
+  ]
+
+  const headerCell = (label, mode, className) => {
+    const active = sort === mode
+    const arrow = active ? (mode === 'price' || mode === 'priceOut' ? ' ▴' : ' ▾') : ''
+    return jsx('button', {
+      type: 'button',
+      className,
+      'data-active': active,
+      'aria-label': `${label} — sort by this column`,
+      onClick: () => setSort(mode),
+      children: `${label}${arrow}`
+    }, mode)
+  }
+
+  return jsxs('div', {
+    children: [
+      jsxs('div', {
+        className: 'orpp-tools',
+        children: [
+          jsx(SearchField, {
+            placeholder: t('providerFilter'),
+            value: needle,
+            onChange: setNeedle,
+            variant: 'box',
+            containerClassName: 'flex-1',
+            'aria-label': t('providerFilter')
+          }),
+          jsx(ChoiceSelect, { value: sort, onChange: setSort, items: sortItems, width: 'w-40' }),
+          jsx(Chip, { on: pinnedOnly, onClick: () => setPinnedOnly(!pinnedOnly), children: t('pinnedOnly') }),
+          jsx(Chip, { on: hideDown, onClick: () => setHideDown(!hideDown), children: t('hideDown') })
+        ]
+      }),
+      jsxs('div', {
+        className: 'orpp-table',
+        children: [
+          jsxs('div', {
+            className: 'orpp-thead',
+            children: [
+              jsx('span', { 'aria-hidden': true, children: '' }, 'mark'),
+              headerCell(t('colProvider'), 'name', 'orpp-th orpp-cell'),
+              headerCell(t('colContext'), 'context', 'orpp-th orpp-cell orpp-num'),
+              jsx('span', { className: 'orpp-th orpp-cell orpp-num', children: t('colQuant') }, 'quant'),
+              headerCell(t('colIn'), 'price', 'orpp-th orpp-cell orpp-num'),
+              headerCell(t('colOut'), 'priceOut', 'orpp-th orpp-cell orpp-num'),
+              headerCell(t('colUptime'), 'uptime', 'orpp-th orpp-cell orpp-num')
+            ]
+          }),
+          visible.length === 0
+            ? jsx('div', { className: 'orpp-empty', children: t('noProvidersMatch') })
+            : jsx('div', {
+                className: 'orpp-tbody',
+                children: visible.map((row) =>
+                  jsx(
+                    ProviderLine,
+                    { provider: row, checked: pinnedSlugs.includes(row.slug), onToggle: () => onToggle(row.slug) },
+                    row.slug
+                  )
+                )
+              })
+        ]
+      }),
+      jsx('div', { className: 'orpp-hint', children: t('shownCount', visible.length, rows.length) })
+    ]
+  })
+}
+
 
 function ModelEditor({ api, model, entry, onSaved }) {
   const t = usePluginI18n(ID)
@@ -416,10 +635,6 @@ function ModelEditor({ api, model, entry, onSaved }) {
   }
 
   const pinnedSlugs = draft.slugs
-  const shown = useMemo(() => {
-    // Pin order in the list: OpenRouter's own availability order.
-    return payload
-  }, [payload])
 
   return jsxs('section', {
     className: 'orpp-card',
@@ -449,22 +664,9 @@ function ModelEditor({ api, model, entry, onSaved }) {
         ? jsxs('div', { className: 'orpp-spinner', children: [jsx(GlyphSpinner, {}), t('providersLoading')] })
         : providersQuery.isError
           ? jsx(InlineError, { children: String(providersQuery.error?.message || providersQuery.error) })
-          : shown.length === 0
+          : payload.length === 0 && pinnedSlugs.length === 0
             ? jsx('div', { className: 'orpp-hint', children: t('providersEmpty') })
-            : jsx('div', {
-                className: 'orpp-list',
-                children: shown.map((provider) =>
-                  jsx(
-                    ProviderRow,
-                    {
-                      provider,
-                      checked: pinnedSlugs.includes(provider.slug),
-                      onToggle: () => toggle(provider.slug)
-                    },
-                    provider.slug
-                  )
-                )
-              }),
+            : jsx(ProviderPicker, { providers: payload, pinnedSlugs, onToggle: toggle }),
 
       jsxs('div', {
         className: 'orpp-row',

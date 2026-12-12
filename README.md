@@ -29,8 +29,14 @@ guidance was literally “edit `config.yaml` directly for these keys”. This pl
 ## What it adds
 
 - **Settings ▸ Plugins ▸ Provider Routing** — search OpenRouter's live catalog, tick the upstream
-  providers a model may use, choose a per-model sort override, save. Providers are listed with
-  their context window and input price per million tokens, grouped by the routing slug.
+  providers a model may use, choose a per-model sort override, save.
+- **A provider table per model**, styled like OpenRouter's own provider list: name + routing slug +
+  endpoint count, context window, quantization, input and output price per million tokens, and
+  30-minute uptime. It is sortable (price, output price, context, uptime, throughput, name — from
+  the dropdown or by clicking a column header), filterable by name/slug, and can hide
+  zero-uptime providers or show only pinned ones. A `12 of 42 providers` line reports the current
+  slice. Pins that name a provider OpenRouter no longer serves for that model stay visible as
+  `not available now`, so they can be unticked instead of lingering invisibly in `config.yaml`.
 - **A status-bar chip** showing how many models carry a pin, which opens that page.
 - **An agent tool**, `openrouter_provider_routing`, so the same thing works without the UI:
 
