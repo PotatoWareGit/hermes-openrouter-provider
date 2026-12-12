@@ -1,36 +1,49 @@
 # Catalog PR — copy/paste reference
 
-**Branch:** `add-openrouter-provider-picker`
-**File added:** `plugin-catalog/openrouter-provider-picker.yaml`
-**Entry name:** `openrouter-provider-picker` · **Pin:** `a4b57418793b8a4f7fc2200a2d0779ebdca8ae1d` · **Version:** 1.0.0
+**Branch:** `update-openrouter-provider-picker-1.1` (update PR; the original submission was `add-openrouter-provider-picker`)
+**File touched:** `plugin-catalog/openrouter-provider-picker.yaml`
+**Entry name:** `openrouter-provider-picker` · **Pin:** `c007874ddc9931b3caf6fe5bbcc9691f1da37ce3` · **Version:** `1.0.1` → `1.1.0`
+**Commit range for review:** `afba3e6..c007874`
 
 ---
 
 ## PR title
 
 ```
-Add openrouter-provider-picker to the catalog
+openrouter-provider-picker: 1.1.0 — sortable/filterable provider table
 ```
 
 ## PR body
 
-### What it does
+Bumps the catalog pin `afba3e648ecbfd18688f845e9f3ec7cf86315ff5` (1.0.1) to
+`c007874ddc9931b3caf6fe5bbcc9691f1da37ce3` (1.1.0).
 
-Sets which upstream providers serve each OpenRouter model. Hermes already reads
-`provider_routing` / `provider_routing.models.<id>` and sends it as OpenRouter's `provider`
-request field, but had no way to write the per-model half: model ids contain dots, so
-`hermes config set` reads them as path separators, and the `config.set` RPC has a fixed
-allow-list. The documented advice was to edit `config.yaml` by hand.
+### What changed in this range
 
-This plugin adds:
+The per-model editor used to list upstream providers as flat rows carrying a price tag.
+That does not hold up on models OpenRouter serves from many upstreams — one of the
+maintainer's own models, `deepseek/deepseek-v4.1-flash-1017`, has 63 endpoints across 42
+providers. The list is now a table shaped like OpenRouter's own provider list:
 
-- a desktop UI (Settings ▸ Plugins ▸ Provider Routing) that searches OpenRouter's live model
-  catalog, lists the real upstream providers for the chosen model with context window and
-  input price per million tokens, and writes an allowlist, a denylist or a per-model sort
-  override;
-- a status-bar chip showing how many models are pinned, deep-linking to that page;
-- one agent tool, `openrouter_provider_routing` (`list` / `providers` / `set` / `clear`),
-  sharing the backend's validation.
+- **columns:** provider + routing slug + endpoint count, context window, quantization,
+  input price and output price per million tokens, and 30-minute uptime;
+- **sorting:** price, output price, context, uptime, throughput, name — from the dropdown
+  or by clicking a column header, with nulls always last;
+- **filtering:** a name/slug filter plus "Pinned only" and "Hide 0% uptime" toggles, and an
+  `N of M providers` count for the current slice;
+- **stale pins stay visible:** a slug the pin still names but OpenRouter no longer serves
+  for that model is rendered as `not available now` and can be unticked. Before this it was
+  invisible in the UI and only removable by hand-editing `config.yaml`.
+
+Under it, `providers_for_model` now aggregates each provider group's best numbers — highest
+context, cheapest input and output price, highest uptime and throughput, lowest latency —
+instead of only the input price, and normalises every endpoint's numbers so a missing metric
+is `null`, never `NaN`. `/health` reports the version read from `plugin.yaml` instead of a
+hardcoded string that had already drifted.
+
+No new network destinations, no new permissions, and no change to what is written to
+`config.yaml`: the same `provider_routing` / `provider_routing.models.<id>` keys, still
+through the comment-preserving `atomic_config_replace` round-trip.
 
 ### Surfaces used
 
@@ -57,7 +70,7 @@ This plugin adds:
 
 ### Validation
 
-`hermes plugins validate <checkout> --install-deps` at the pinned SHA:
+`hermes plugins validate <checkout> --install-deps` at `c007874`:
 
 ```
 ✓ manifest, manifest fields, requires_hermes '>=0.23.0', config schema, requires_env, oauth
@@ -71,5 +84,38 @@ This plugin adds:
 Validation passed.
 ```
 
-Install path verified end-to-end from the public repo in a throwaway `HERMES_HOME`:
-clone → checkout at the pin → `plugins doctor` OK, 1 tool registered.
+Test suites at the pinned tree:
+
+- `tests/test_desktop_ui.mjs` — 55/55 checks: the real `desktop/plugin.js` rendered in
+  jsdom with a stubbed SDK and a faked backend, asserting the request bodies the UI sends,
+  including the new sort/filter assertions and stale-pin removal.
+- `tests/test_backend_http.py` — every route over real HTTP against a real `config.yaml`
+  (snapshot + byte-identical restore), against the live OpenRouter API.
+- `tests/test_tool.py` — the `openrouter_provider_routing` tool through its real
+  `register()` path.
+
+---
+
+## Original submission (1.0.1, merged) — reference
+
+Title: `Add openrouter-provider-picker to the catalog`. Body: the "What it does" text below,
+the surfaces and disclosure above, plus the validation block. Install path verified
+end-to-end from the public repo in a throwaway `HERMES_HOME`: clone → checkout at the pin →
+`plugins doctor` OK, 1 tool registered.
+
+### What it does (as of 1.0.1)
+
+Sets which upstream providers serve each OpenRouter model. Hermes already reads
+`provider_routing` / `provider_routing.models.<id>` and sends it as OpenRouter's `provider`
+request field, but had no way to write the per-model half: model ids contain dots, so
+`hermes config set` reads them as path separators, and the `config.set` RPC has a fixed
+allow-list. The documented advice was to edit `config.yaml` by hand.
+
+The plugin adds:
+
+- a desktop UI (Settings ▸ Plugins ▸ Provider Routing) that searches OpenRouter's live model
+  catalog, lists the real upstream providers for the chosen model with context window and
+  input price, and writes an allowlist, a denylist or a per-model sort override;
+- a status-bar chip showing how many models are pinned, deep-linking to that page;
+- one agent tool, `openrouter_provider_routing` (`list` / `providers` / `set` / `clear`),
+  sharing the backend's validation.
