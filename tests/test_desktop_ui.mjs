@@ -61,7 +61,7 @@ const PROVIDERS = [
 // Per-model provider overrides for the stale-pin scenario (section 5.5).
 const PROVIDERS_BY_MODEL = {}
 
-let SERVED_VERSION = '1.1.3'
+let SERVED_VERSION = '1.2.0'
 const calls = []
 const snapshot = () => ({
   ok: true,
@@ -385,7 +385,7 @@ await waitFor(() => {
   if (!text().includes('Restart Hermes')) throw new Error('stale-backend warning missing')
 })
 check('warns when the gateway serves an older plugin version',
-  text().includes('still running v1.0.0') && text().includes('v1.1.3'),
+  text().includes('still running v1.0.0') && text().includes('v1.2.0'),
   text().match(/This page is v[^.]+\./)?.[0] || 'none')
 
 cleanup()

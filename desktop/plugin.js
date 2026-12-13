@@ -23,7 +23,7 @@ const ID = 'openrouter-provider-picker'
 // gateway process, so after an upgrade the UI can be newer than the backend it
 // talks to; comparing these two tells the user to restart instead of leaving
 // them staring at columns of dashes.
-const PLUGIN_VERSION = '1.1.3'
+const PLUGIN_VERSION = '1.2.0'
 
 const EN = {
   title: 'Provider Routing',
@@ -474,7 +474,7 @@ function ProviderLine({ provider, checked, onToggle, showThroughput }) {
       showThroughput
         ? jsx('span', {
             className: 'orpp-cell orpp-num',
-            title: 'median tokens/s over the last 30 minutes',
+            title: 'median tokens/s over the last 30 minutes, for this provider’s fastest endpoint',
             children: throughputLabel(provider.throughput_last_30m)
           })
         : null,

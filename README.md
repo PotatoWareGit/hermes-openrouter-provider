@@ -31,8 +31,9 @@ guidance was literally “edit `config.yaml` directly for these keys”. This pl
 - **Settings ▸ Plugins ▸ Provider Routing** — search OpenRouter's live catalog, tick the upstream
   providers a model may use, choose a per-model sort override, save.
 - **A provider table per model**, styled like OpenRouter's own provider list: name + routing slug +
-  endpoint count, context window, quantization, input and output price per million tokens, and
-  30-minute uptime. It is sortable (price, output price, context, uptime, throughput, name — from
+  endpoint count, context window, quantization, input, cache-read and output price per million
+  tokens, 30-minute uptime, and p50 throughput/latency. It is sortable (price, cache price, output
+  price, context, uptime, throughput, name — from
   the dropdown or by clicking a column header), filterable by name/slug, and can hide
   zero-uptime providers or show only pinned ones. A `12 of 42 providers` line reports the current
   slice. Pins that name a provider OpenRouter no longer serves for that model stay visible as
@@ -146,7 +147,7 @@ Mounted at `/api/plugins/openrouter-provider-picker/` and reached from the UI wi
 | `GET /health` | liveness |
 | `GET /state` | current flat defaults + every per-model overlay + the config path |
 | `GET /models?q=&limit=` | OpenRouter's public model catalog, filtered |
-| `GET /providers?model=` | upstream providers for one model, with endpoints and pricing |
+| `GET /providers?model=` | upstream providers for one model, with endpoints, pricing, uptime, throughput and latency |
 | `POST /refresh` | drop the in-process catalog caches |
 | `PUT /routing` | write (or, with an empty entry, delete) one `models.<id>` overlay |
 | `DELETE /routing?model=` | delete one overlay |
@@ -155,6 +156,14 @@ Mounted at `/api/plugins/openrouter-provider-picker/` and reached from the UI wi
 Handlers never raise: failures come back as `{"ok": false, "error": "..."}` with HTTP 200. All
 OpenRouter calls are unauthenticated public endpoints with short timeouts and an in-process cache —
 no API key is needed to browse the catalog.
+
+Throughput and latency come from `openrouter.ai/api/frontend/v1/stats/endpoint?permaslug=<slug>`, the
+feed OpenRouter's own model page uses for its "Latency / throughput" switcher. The public
+`/models/<id>/endpoints` API returns `throughput_last_30m` / `latency_last_30m` as `null` for every
+endpoint (checked across 40 models and 126 endpoints), so without this feed there is nothing to
+show. It is undocumented, so it is best-effort: the request is wrapped, failures are ignored, and
+the throughput column simply does not appear when the feed is unavailable. Both calls go to the same
+public `openrouter.ai` host, unauthenticated, and share the 15-minute cache.
 
 Note that a bare `curl` of any `/api/*` path returns 401 (the dashboard's auth gate), so a 401 says
 nothing about whether the route exists.

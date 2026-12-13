@@ -48,6 +48,9 @@ log = logging.getLogger(__name__)
 router = APIRouter()
 
 OPENROUTER_API = "https://openrouter.ai/api/v1"
+# OpenRouter's own model page feeds its "Latency / throughput" numbers from here;
+# the public /endpoints API leaves throughput_last_30m null.
+STATS_API = "https://openrouter.ai/api/frontend/v1/stats/endpoint"
 HTTP_TIMEOUT = 25.0
 USER_AGENT = "hermes-openrouter-provider-picker/1.1"
 
@@ -134,6 +137,54 @@ def _endpoints(model: str) -> dict[str, Any]:
         return data if isinstance(data, dict) else {}
 
     return _cached(("endpoints", model), _ENDPOINTS_TTL, load)
+
+
+def _canonical_slug(model: str) -> str:
+    """``model`` as OpenRouter's model page spells it (dated snapshot slug).
+
+    The stats feed below is keyed by it; the plain id is the fallback when the
+    catalog does not know the model.
+    """
+
+    def load() -> dict[str, str]:
+        out: dict[str, str] = {}
+        for row in _rows(_fetch_json(f"{OPENROUTER_API}/models")):
+            if isinstance(row, dict) and isinstance(row.get("id"), str):
+                out[row["id"]] = str(row.get("canonical_slug") or row["id"])
+        return out
+
+    mapping = _cached("canonical_slugs", _MODELS_TTL, load)
+    return mapping.get(model) or model
+
+
+def _endpoint_stats(model: str) -> list[dict[str, Any]]:
+    """Per-endpoint throughput and latency from OpenRouter's own model-page feed.
+
+    The public ``/models/<id>/endpoints`` API reports ``throughput_last_30m`` and
+    ``latency_last_30m`` as null for every endpoint of every model sampled; the
+    numbers behind the site's "Latency / throughput" switcher live in this feed.
+    It is undocumented, so it is best-effort: any failure means the throughput
+    column simply does not appear.
+    """
+
+    def load() -> list[dict[str, Any]]:
+        quoted = urllib.parse.quote(_canonical_slug(model), safe="")
+        raw = _fetch_json(f"{STATS_API}?permaslug={quoted}")
+        out: list[dict[str, Any]] = []
+        for row in _rows(raw):
+            if not isinstance(row, dict):
+                continue
+            stats = row.get("stats") if isinstance(row.get("stats"), dict) else {}
+            out.append({
+                "provider_slug": str(row.get("provider_slug") or ""),
+                "service_tier": row.get("service_tier"),
+                "quantization": row.get("quantization"),
+                "throughput": _number(stats.get("p50_throughput")),
+                "latency": _number(stats.get("p50_latency")),
+            })
+        return out
+
+    return _cached(("stats", model), _ENDPOINTS_TTL, load)
 
 
 def _slug_of(endpoint: dict[str, Any]) -> str:
@@ -246,6 +297,24 @@ def providers_for_model(model: str) -> dict[str, Any]:
         })
 
     providers = [grouped[slug] for slug in order]
+
+    # Throughput/latency: per-endpoint from the stats feed, best value per provider.
+    stats_by_slug: dict[str, dict[str, list[float]]] = {}
+    try:
+        for stats in _endpoint_stats(model):
+            # The feed's provider_slug carries the variant ("baseten/fast",
+            # "cohere/fp8"); the routing slug is the part before the slash.
+            slug = (stats.get("provider_slug") or "").split("/", 1)[0]
+            if not slug:
+                continue
+            bucket = stats_by_slug.setdefault(slug, {"throughput": [], "latency": []})
+            if stats.get("throughput") is not None:
+                bucket["throughput"].append(stats["throughput"])
+            if stats.get("latency") is not None:
+                bucket["latency"].append(stats["latency"])
+    except Exception as exc:  # undocumented feed: never fail the request over it
+        log.debug("openrouter-provider-picker: no stats for %s (%s)", model, exc)
+
     for row in providers:
         priced = [e["pricing"] for e in row["endpoints"] if isinstance(e.get("pricing"), dict)]
         prompts = [p["prompt"] for p in priced if "prompt" in p]
@@ -254,6 +323,11 @@ def providers_for_model(model: str) -> dict[str, Any]:
         uptimes = [e["uptime_last_30m"] for e in row["endpoints"] if e["uptime_last_30m"] is not None]
         throughputs = [e["throughput_last_30m"] for e in row["endpoints"] if e["throughput_last_30m"] is not None]
         latencies = [e["latency_last_30m"] for e in row["endpoints"] if e["latency_last_30m"] is not None]
+        stats = stats_by_slug.get(row["slug"], {})
+        if not throughputs:
+            throughputs = stats.get("throughput", [])
+        if not latencies:
+            latencies = stats.get("latency", [])
         row["min_prompt_price"] = min(prompts) if prompts else None
         row["min_completion_price"] = min(completions) if completions else None
         row["min_cache_price"] = min(caches) if caches else None

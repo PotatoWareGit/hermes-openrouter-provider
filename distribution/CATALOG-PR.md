@@ -58,8 +58,9 @@ through the comment-preserving `atomic_config_replace` round-trip.
 
 ### Disclosure
 
-- **Network:** calls the public, unauthenticated `openrouter.ai` API (`/api/v1/models` and
-  `/api/v1/models/<id>/endpoints`) to build the model and provider lists. Responses are
+- **Network:** calls public, unauthenticated `openrouter.ai` endpoints (`/api/v1/models`,
+  `/api/v1/models/<id>/endpoints`, and — best-effort, for throughput/latency — the model page's
+  `/api/frontend/v1/stats/endpoint` feed) to build the model and provider lists. Responses are
   cached in-process (15 min for models/endpoints, 60 min for provider names), refreshed on
   demand. No other third party, no telemetry, no usage reporting, no self-update.
 - **Local writes:** reads and rewrites the active profile's `config.yaml` — only the

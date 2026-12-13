@@ -67,6 +67,17 @@ try:
     body = r.json()
     print(f"[{r.status_code}] GET /providers -> {len(body.get('providers', []))} providers:",
           [p["slug"] for p in body.get("providers", [])])
+    provs = body.get("providers") or []
+    priced = [p for p in provs if p.get("min_completion_price") is not None]
+    cached = [p for p in provs if p.get("min_cache_price") is not None]
+    rated = [p for p in provs if p.get("throughput_last_30m") is not None]
+    print("   input price:", sum(1 for p in provs if p.get("min_prompt_price") is not None),
+          "| output price:", len(priced), "| cache price:", len(cached),
+          "| throughput:", len(rated), "| uptime:", sum(1 for p in provs if p.get("uptime_last_30m") is not None))
+    if rated:
+        best = max(rated, key=lambda p: p["throughput_last_30m"])
+        print("   fastest:", best["slug"], best["throughput_last_30m"], "tok/s | p50 latency:",
+              best.get("latency_last_30m"), "ms")
 
     show("GET /providers (bogus model)", client.get(f"{BASE}/providers", params={"model": "not/a-real-model-xyz"}),
          ["ok", "error"])
