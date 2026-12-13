@@ -19,6 +19,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
 const ID = 'openrouter-provider-picker'
+// Kept in step with plugin.yaml. The dashboard module is imported once per
+// gateway process, so after an upgrade the UI can be newer than the backend it
+// talks to; comparing these two tells the user to restart instead of leaving
+// them staring at columns of dashes.
+const PLUGIN_VERSION = '1.1.3'
 
 const EN = {
   title: 'Provider Routing',
@@ -72,6 +77,8 @@ const EN = {
   colThroughput: 'T/s',
   colUptime: 'Uptime',
   sortCache: 'Cache price',
+  backendStale: (served, ui) =>
+    `This page is v${ui}, but the gateway is still running v${served}. Restart Hermes to load the new backend — the cache price column fills in after that.`,
   endpointsCount: (n) => `${n} endpoints`,
   modeOnly: 'Only these',
   modeIgnore: 'Ignore these',
@@ -103,6 +110,7 @@ const CSS = `
 .orpp-card{border:1px solid var(--ui-stroke-secondary);border-radius:6px;padding:14px 16px;display:flex;flex-direction:column;gap:12px}
 .orpp-card-title{font-weight:600}
 .orpp-hint{color:var(--ui-text-tertiary);line-height:1.5}
+.orpp-warn{border:1px solid var(--ui-stroke-secondary);border-radius:5px;padding:7px 10px;font-size:12px;line-height:1.5;color:var(--ui-text-secondary);background:color-mix(in srgb,var(--ui-accent) 12%,transparent)}
 .orpp-row{display:flex;align-items:center;justify-content:space-between;gap:14px}
 .orpp-row-label{display:flex;flex-direction:column;gap:2px;min-width:0}
 .orpp-actions{display:flex;align-items:center;gap:10px}
@@ -152,6 +160,7 @@ const FLAT_KEYS = ['only', 'ignore', 'order', 'sort', 'require_parameters', 'dat
 
 function makeApi(ctx) {
   return {
+    health: () => ctx.rest('/health'),
     state: () => ctx.rest('/state'),
     models: (q) => ctx.rest(`/models?q=${encodeURIComponent(q)}&limit=80`),
     providers: (model) => ctx.rest(`/providers?model=${encodeURIComponent(model)}`),
@@ -824,6 +833,13 @@ function RoutingPage({ ctx }) {
     retry: 1
   })
 
+  const healthQuery = useQuery({
+    queryKey: [ID, 'health'],
+    queryFn: () => api.health(),
+    staleTime: 60000,
+    retry: 0
+  })
+
   const [search, setSearch] = useState('')
   const [query, setQuery] = useState('')
   const [model, setModel] = useState('')
@@ -866,6 +882,8 @@ function RoutingPage({ ctx }) {
   }
 
   const results = (modelsQuery.data?.models || []).filter((row) => row && row.id)
+  const servedVersion = String(healthQuery.data?.version || '')
+  const backendStale = Boolean(servedVersion) && servedVersion !== 'unknown' && servedVersion !== PLUGIN_VERSION
 
   return jsxs('div', {
     className: 'orpp-page',
@@ -893,6 +911,10 @@ function RoutingPage({ ctx }) {
           })
         ]
       }),
+
+      backendStale
+        ? jsx('div', { className: 'orpp-warn', children: t('backendStale', servedVersion, PLUGIN_VERSION) })
+        : null,
 
       jsx(FlatDefaults, { api, flat: state?.flat, onSaved: invalidate }),
 

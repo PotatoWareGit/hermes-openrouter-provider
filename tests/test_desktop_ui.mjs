@@ -61,6 +61,7 @@ const PROVIDERS = [
 // Per-model provider overrides for the stale-pin scenario (section 5.5).
 const PROVIDERS_BY_MODEL = {}
 
+let SERVED_VERSION = '1.1.3'
 const calls = []
 const snapshot = () => ({
   ok: true,
@@ -74,6 +75,7 @@ const rest = async (url, opts = {}) => {
   const method = opts.method || 'GET'
   calls.push({ method, url, body: opts.body })
   const query = (key) => decodeURIComponent(new URLSearchParams(url.split('?')[1]).get(key))
+  if (url === '/health') return { ok: true, plugin: 'openrouter-provider-picker', version: SERVED_VERSION }
   if (url === '/state') return snapshot()
   if (url.startsWith('/models')) return { ok: true, total: MODELS.length, models: MODELS }
   if (url.startsWith('/providers')) {
@@ -144,6 +146,7 @@ await waitFor(() => {
 })
 const text = () => view.container.textContent
 check('rendered the page title', text().includes('Provider Routing'))
+check('no stale-backend warning when versions agree', !text().includes('Restart Hermes'))
 check('rendered the defaults section', text().includes('Defaults for every model'))
 check('rendered the live config path', text().includes('/tmp/config.yaml'))
 
@@ -374,6 +377,16 @@ check('legacy payload: quantization derived from endpoints', legacyRow.includes(
 check('legacy payload: uptime derived from endpoints', legacyRow.includes('98%'), legacyRow)
 check('legacy payload: endpoint count shown', legacyRow.includes('×2'), legacyRow)
 
+
+// -- 5.7 the page says so when the gateway is running an older backend -------
+SERVED_VERSION = '1.0.0'
+fireEvent.click(Array.from(view.container.querySelectorAll('button')).find((b) => b.textContent.includes('Refresh')))
+await waitFor(() => {
+  if (!text().includes('Restart Hermes')) throw new Error('stale-backend warning missing')
+})
+check('warns when the gateway serves an older plugin version',
+  text().includes('still running v1.0.0') && text().includes('v1.1.3'),
+  text().match(/This page is v[^.]+\./)?.[0] || 'none')
 
 cleanup()
 
