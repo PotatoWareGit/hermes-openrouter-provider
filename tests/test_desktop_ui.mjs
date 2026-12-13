@@ -54,9 +54,9 @@ const MODELS = [
   { id: 'openai/gpt-6-astra', name: 'OpenAI: GPT-6 Astra' }
 ]
 const PROVIDERS = [
-  { slug: 'google-vertex', name: 'Google', context_length: 1000000, min_prompt_price: 0.000008, min_completion_price: 0.00004, uptime_last_30m: 99, throughput_last_30m: null, quantizations: [], service_tiers: [], endpoint_count: 1, endpoints: [{}] },
-  { slug: 'amazon-bedrock', name: 'Amazon Bedrock', context_length: 500000, min_prompt_price: 0.00001, min_completion_price: 0.000005, uptime_last_30m: 100, throughput_last_30m: null, quantizations: ['fp8'], service_tiers: [], endpoint_count: 2, endpoints: [{}, {}] },
-  { slug: 'anthropic', name: 'Anthropic', context_length: 2000000, min_prompt_price: 0.00002, min_completion_price: 0.0001, uptime_last_30m: 0, throughput_last_30m: null, quantizations: ['fp4', 'fp8'], service_tiers: ['priority'], endpoint_count: 1, endpoints: [{}] }
+  { slug: 'google-vertex', name: 'Google', context_length: 1000000, min_prompt_price: 0.000008, min_cache_price: 0.0000002, min_completion_price: 0.00004, uptime_last_30m: 99, throughput_last_30m: 142.5, quantizations: [], service_tiers: [], endpoint_count: 1, endpoints: [{}] },
+  { slug: 'amazon-bedrock', name: 'Amazon Bedrock', context_length: 500000, min_prompt_price: 0.00001, min_cache_price: 0.0000001, min_completion_price: 0.000005, uptime_last_30m: 100, throughput_last_30m: null, quantizations: ['fp8'], service_tiers: [], endpoint_count: 2, endpoints: [{}, {}] },
+  { slug: 'anthropic', name: 'Anthropic', context_length: 2000000, min_prompt_price: 0.00002, min_cache_price: 0.0000004, min_completion_price: 0.0001, uptime_last_30m: 0, throughput_last_30m: null, quantizations: ['fp4', 'fp8'], service_tiers: ['priority'], endpoint_count: 1, endpoints: [{}] }
 ]
 // Per-model provider overrides for the stale-pin scenario (section 5.5).
 const PROVIDERS_BY_MODEL = {}
@@ -190,9 +190,11 @@ await waitFor(() => {
 })
 check('listed upstream providers', ['Google', 'Amazon Bedrock', 'Anthropic'].every((n) => text().includes(n)))
 check('showed the routing slug badge', text().includes('google-vertex'))
-check('rendered the price table headers', ['Provider', 'In $/M', 'Out $/M', 'Uptime'].every((h) => text().includes(h)))
+check('rendered the price table headers', ['Provider', 'In $/M', 'Cache $/M', 'Out $/M', 'T/s', 'Uptime'].every((h) => text().includes(h)))
 check('showed the input price per million tokens', text().includes('$8.00'), text().match(/In \$\/M[\s\S]{0,40}/)?.[0] || 'none')
 check('showed the output price per million tokens', text().includes('$40.00'), text().match(/Out \$\/M[\s\S]{0,40}/)?.[0] || 'none')
+check('showed the cache-read price per million tokens', text().includes('$0.200'), text().match(/Cache \$\/M[\s\S]{0,40}/)?.[0] || 'none')
+check('showed throughput when OpenRouter reports it', text().includes('143'), text().match(/T\/s[\s\S]{0,40}/)?.[0] || 'none')
 check('showed uptime and quantization', text().includes('100%') && text().includes('fp4, fp8'))
 
 const providerRow = Array.from(view.container.querySelectorAll('button')).find((b) => b.textContent.includes('google-vertex'))
@@ -222,12 +224,16 @@ fireEvent.change(providerSort(), { target: { value: 'uptime' } })
 check('sorting by uptime puts the healthiest first', firstRow().includes('amazon-bedrock'), firstRow())
 fireEvent.change(providerSort(), { target: { value: 'priceOut' } })
 check('sorting by output price reorders the table', firstRow().includes('amazon-bedrock'), firstRow())
+fireEvent.change(providerSort(), { target: { value: 'cache' } })
+check('sorting by cache price reorders the table', firstRow().includes('amazon-bedrock'), firstRow())
 
 const header = (label) => Array.from(view.container.querySelectorAll('.orpp-th')).find((b) => b.textContent.startsWith(label))
 check('column headers are sort controls', Array.from(view.container.querySelectorAll('.orpp-th')).length >= 5,
   String(view.container.querySelectorAll('.orpp-th').length))
 fireEvent.click(header('Context'))
 check('clicking the Context header sorts by context', firstRow().includes('anthropic'), firstRow())
+fireEvent.click(header('Cache $/M'))
+check('clicking the Cache $/M header sorts by cache price', firstRow().includes('amazon-bedrock'), firstRow())
 fireEvent.click(header('Out $/M'))
 check('clicking the Out $/M header sorts by output price', firstRow().includes('amazon-bedrock'), firstRow())
 fireEvent.click(header('In $/M'))
@@ -315,6 +321,7 @@ const staleRow = rows().find((r) => r.textContent.includes('together'))
 check('kept a stale pinned slug visible', Boolean(staleRow))
 check('flagged the stale slug as unavailable', staleRow?.getAttribute('data-unavailable') === 'true')
 check('stale slug still counts as pinned', staleRow?.getAttribute('data-pinned') === 'true')
+check('throughput column hidden when OpenRouter reports none', !text().includes('T/s'))
 
 fireEvent.click(staleRow)
 fireEvent.click(Array.from(view.container.querySelectorAll('button')).find((b) => b.textContent === 'Save pin'))

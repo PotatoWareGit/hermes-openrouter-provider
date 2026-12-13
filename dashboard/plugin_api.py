@@ -160,9 +160,12 @@ def _pricing_of(endpoint: dict[str, Any]) -> Optional[dict[str, Any]]:
     if not isinstance(pricing, dict):
         return None
     out: dict[str, Any] = {}
-    for key in ("prompt", "completion"):
+    for key, source in (("prompt", "prompt"), ("completion", "completion"), ("cache", "input_cache_read")):
+        raw = pricing.get(source)
+        if raw is None:
+            continue
         try:
-            value = float(pricing.get(key))
+            value = float(raw)
         except (TypeError, ValueError):
             continue
         out[key] = value
@@ -247,11 +250,13 @@ def providers_for_model(model: str) -> dict[str, Any]:
         priced = [e["pricing"] for e in row["endpoints"] if isinstance(e.get("pricing"), dict)]
         prompts = [p["prompt"] for p in priced if "prompt" in p]
         completions = [p["completion"] for p in priced if "completion" in p]
+        caches = [p["cache"] for p in priced if "cache" in p]
         uptimes = [e["uptime_last_30m"] for e in row["endpoints"] if e["uptime_last_30m"] is not None]
         throughputs = [e["throughput_last_30m"] for e in row["endpoints"] if e["throughput_last_30m"] is not None]
         latencies = [e["latency_last_30m"] for e in row["endpoints"] if e["latency_last_30m"] is not None]
         row["min_prompt_price"] = min(prompts) if prompts else None
         row["min_completion_price"] = min(completions) if completions else None
+        row["min_cache_price"] = min(caches) if caches else None
         row["uptime_last_30m"] = max(uptimes) if uptimes else None
         row["throughput_last_30m"] = max(throughputs) if throughputs else None
         row["latency_last_30m"] = min(latencies) if latencies else None

@@ -67,8 +67,11 @@ const EN = {
   colContext: 'Context',
   colQuant: 'Quant',
   colIn: 'In $/M',
+  colCache: 'Cache $/M',
   colOut: 'Out $/M',
+  colThroughput: 'T/s',
   colUptime: 'Uptime',
+  sortCache: 'Cache price',
   endpointsCount: (n) => `${n} endpoints`,
   modeOnly: 'Only these',
   modeIgnore: 'Ignore these',
@@ -93,7 +96,7 @@ const LOCALES = { en: EN }
 // Disk plugins are not scanned by Tailwind: keep bespoke layout here, and use
 // theme variables for every colour.
 const CSS = `
-.orpp-page{display:flex;flex-direction:column;gap:18px;max-width:46rem;padding:20px 22px 40px;font-size:13px}
+.orpp-page{display:flex;flex-direction:column;gap:18px;width:100%;max-width:none;padding:20px 22px 40px;font-size:13px}
 .orpp-head{display:flex;flex-direction:column;gap:3px}
 .orpp-title{font-size:15px;font-weight:600}
 .orpp-sub{color:var(--ui-text-tertiary)}
@@ -116,7 +119,8 @@ const CSS = `
 .orpp-chip:hover{color:var(--ui-text-primary)}
 .orpp-chip[data-on=true]{background:var(--ui-accent);border-color:var(--ui-accent);color:var(--ui-accent-foreground,var(--dt-background))}
 .orpp-table{border:1px solid var(--ui-stroke-tertiary);border-radius:5px;overflow:hidden}
-.orpp-thead,.orpp-tr{display:grid;grid-template-columns:1.25rem minmax(0,1fr) 4.25rem 3.75rem 4.25rem 4.5rem 3.5rem;align-items:center;gap:8px;padding:5px 8px;text-align:left}
+.orpp-thead,.orpp-tr{display:grid;grid-template-columns:1.5rem minmax(0,1.6fr) 4rem 4.5rem 4.5rem 4.5rem 4.5rem 3.5rem;align-items:center;gap:8px;padding:5px 8px;text-align:left}
+.orpp-table[data-throughput=true] .orpp-thead,.orpp-table[data-throughput=true] .orpp-tr{grid-template-columns:1.5rem minmax(0,1.6fr) 4rem 4.5rem 4.5rem 4.5rem 4.5rem 3.5rem 3.5rem}
 .orpp-thead{color:var(--ui-text-quaternary);font-size:11px;border-bottom:1px solid var(--ui-stroke-tertiary)}
 .orpp-thead>span:nth-child(n+3){text-align:right}
 .orpp-thead>span:first-child{grid-column:1/2}
@@ -124,7 +128,7 @@ const CSS = `
 .orpp-th:hover{color:var(--ui-text-secondary)}
 .orpp-th[data-active=true]{color:var(--ui-text-secondary);font-weight:600}
 .orpp-th.orpp-num{text-align:right}
-.orpp-tbody{max-height:17rem;overflow-y:auto;overscroll-behavior:contain}
+.orpp-tbody{max-height:34rem;overflow-y:auto;overscroll-behavior:contain}
 .orpp-tr{width:100%;border:0;border-radius:0;background:transparent;font:inherit;color:inherit;cursor:pointer;border-bottom:1px solid var(--ui-stroke-tertiary)}
 .orpp-tr:last-child{border-bottom:0}
 .orpp-tr:hover{background:var(--chrome-action-hover)}
@@ -184,10 +188,17 @@ function uptimeLabel(percent) {
   return `${Math.round(percent)}%`
 }
 
+/** Tokens per second, as OpenRouter reports it for the last 30 minutes. */
+function throughputLabel(tokensPerSecond) {
+  if (typeof tokensPerSecond !== 'number' || !Number.isFinite(tokensPerSecond) || tokensPerSecond <= 0) return '—'
+  return tokensPerSecond >= 100 ? String(Math.round(tokensPerSecond)) : tokensPerSecond.toFixed(1)
+}
+
 /** Stable sort over provider rows; nulls sort last so a missing metric never leads. */
 function sortProviderRows(rows, mode) {
   const pick = {
     price: (row) => row.min_prompt_price,
+    cache: (row) => row.min_cache_price,
     priceOut: (row) => row.min_completion_price,
     context: (row) => row.context_length,
     uptime: (row) => row.uptime_last_30m,
@@ -195,7 +206,7 @@ function sortProviderRows(rows, mode) {
   }[mode]
   const copy = [...rows]
   if (!pick) return copy.sort((a, b) => String(a.name).localeCompare(String(b.name)))
-  const ascending = mode === 'price' || mode === 'priceOut'
+  const ascending = mode === 'price' || mode === 'priceOut' || mode === 'cache'
   return copy.sort((a, b) => {
     const av = pick(a)
     const bv = pick(b)
@@ -418,7 +429,7 @@ function FlatDefaults({ api, flat, onSaved }) {
   })
 }
 
-function ProviderLine({ provider, checked, onToggle }) {
+function ProviderLine({ provider, checked, onToggle, showThroughput }) {
   const t = usePluginI18n(ID)
   return jsxs('button', {
     type: 'button',
@@ -449,7 +460,15 @@ function ProviderLine({ provider, checked, onToggle }) {
         children: provider.quantizations?.length ? provider.quantizations.join(', ') : '—'
       }),
       jsx('span', { className: 'orpp-cell orpp-num', children: moneyLabel(provider.min_prompt_price) }),
+      jsx('span', { className: 'orpp-cell orpp-num', children: moneyLabel(provider.min_cache_price) }),
       jsx('span', { className: 'orpp-cell orpp-num', children: moneyLabel(provider.min_completion_price) }),
+      showThroughput
+        ? jsx('span', {
+            className: 'orpp-cell orpp-num',
+            title: 'median tokens/s over the last 30 minutes',
+            children: throughputLabel(provider.throughput_last_30m)
+          })
+        : null,
       jsx('span', { className: 'orpp-cell orpp-num', children: uptimeLabel(provider.uptime_last_30m) })
     ]
   })
@@ -464,7 +483,9 @@ function staleRows(pinnedSlugs, providers) {
       name: slug,
       context_length: null,
       min_prompt_price: null,
+      min_cache_price: null,
       min_completion_price: null,
+      throughput_last_30m: null,
       uptime_last_30m: null,
       quantizations: [],
       service_tiers: [],
@@ -496,18 +517,24 @@ function ProviderPicker({ providers, pinnedSlugs, onToggle }) {
     })
   }, [rows, needle, pinnedOnly, hideDown, pinnedSlugs])
 
+  const hasThroughput = useMemo(
+    () => rows.some((row) => typeof row.throughput_last_30m === 'number' && row.throughput_last_30m > 0),
+    [rows]
+  )
+
   const sortItems = [
     ['price', t('sortPrice')],
+    ['cache', t('sortCache')],
     ['priceOut', t('sortOutPrice')],
     ['context', t('sortContext')],
     ['uptime', t('sortUptime')],
-    ['throughput', t('sortThroughput')],
+    ...(hasThroughput ? [['throughput', t('sortThroughput')]] : []),
     ['name', t('sortName')]
   ]
 
   const headerCell = (label, mode, className) => {
     const active = sort === mode
-    const arrow = active ? (mode === 'price' || mode === 'priceOut' ? ' ▴' : ' ▾') : ''
+    const arrow = active ? (mode === 'price' || mode === 'priceOut' || mode === 'cache' ? ' ▴' : ' ▾') : ''
     return jsx('button', {
       type: 'button',
       className,
@@ -538,6 +565,7 @@ function ProviderPicker({ providers, pinnedSlugs, onToggle }) {
       }),
       jsxs('div', {
         className: 'orpp-table',
+        'data-throughput': hasThroughput,
         children: [
           jsxs('div', {
             className: 'orpp-thead',
@@ -547,7 +575,9 @@ function ProviderPicker({ providers, pinnedSlugs, onToggle }) {
               headerCell(t('colContext'), 'context', 'orpp-th orpp-cell orpp-num'),
               jsx('span', { className: 'orpp-th orpp-cell orpp-num', children: t('colQuant') }, 'quant'),
               headerCell(t('colIn'), 'price', 'orpp-th orpp-cell orpp-num'),
+              headerCell(t('colCache'), 'cache', 'orpp-th orpp-cell orpp-num'),
               headerCell(t('colOut'), 'priceOut', 'orpp-th orpp-cell orpp-num'),
+              hasThroughput ? headerCell(t('colThroughput'), 'throughput', 'orpp-th orpp-cell orpp-num') : null,
               headerCell(t('colUptime'), 'uptime', 'orpp-th orpp-cell orpp-num')
             ]
           }),
@@ -558,7 +588,12 @@ function ProviderPicker({ providers, pinnedSlugs, onToggle }) {
                 children: visible.map((row) =>
                   jsx(
                     ProviderLine,
-                    { provider: row, checked: pinnedSlugs.includes(row.slug), onToggle: () => onToggle(row.slug) },
+                    {
+                      provider: row,
+                      checked: pinnedSlugs.includes(row.slug),
+                      showThroughput: hasThroughput,
+                      onToggle: () => onToggle(row.slug)
+                    },
                     row.slug
                   )
                 )
