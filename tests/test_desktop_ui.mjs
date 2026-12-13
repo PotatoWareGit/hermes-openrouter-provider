@@ -54,14 +54,14 @@ const MODELS = [
   { id: 'openai/gpt-6-astra', name: 'OpenAI: GPT-6 Astra' }
 ]
 const PROVIDERS = [
-  { slug: 'google-vertex', name: 'Google', context_length: 1000000, min_prompt_price: 0.000008, min_cache_price: 0.0000002, min_completion_price: 0.00004, uptime_last_30m: 99, throughput_last_30m: 142.5, quantizations: [], service_tiers: [], endpoint_count: 1, endpoints: [{}] },
-  { slug: 'amazon-bedrock', name: 'Amazon Bedrock', context_length: 500000, min_prompt_price: 0.00001, min_cache_price: 0.0000001, min_completion_price: 0.000005, uptime_last_30m: 100, throughput_last_30m: null, quantizations: ['fp8'], service_tiers: [], endpoint_count: 2, endpoints: [{}, {}] },
-  { slug: 'anthropic', name: 'Anthropic', context_length: 2000000, min_prompt_price: 0.00002, min_cache_price: 0.0000004, min_completion_price: 0.0001, uptime_last_30m: 0, throughput_last_30m: null, quantizations: ['fp4', 'fp8'], service_tiers: ['priority'], endpoint_count: 1, endpoints: [{}] }
+  { slug: 'google-vertex', name: 'Google', context_length: 1000000, min_prompt_price: 0.000008, min_cache_price: 0.0000002, min_completion_price: 0.00004, uptime_last_30m: 99, throughput_last_30m: 142.5, trains: false, retains: false, zdr: true, quantizations: [], service_tiers: [], endpoint_count: 1, endpoints: [{}] },
+  { slug: 'amazon-bedrock', name: 'Amazon Bedrock', context_length: 500000, min_prompt_price: 0.00001, min_cache_price: 0.0000001, min_completion_price: 0.000005, uptime_last_30m: 100, throughput_last_30m: 66.0, trains: false, retains: true, zdr: false, quantizations: ['fp8'], service_tiers: [], endpoint_count: 2, endpoints: [{}, {}] },
+  { slug: 'anthropic', name: 'Anthropic', context_length: 2000000, min_prompt_price: 0.00002, min_cache_price: 0.0000004, min_completion_price: 0.0001, uptime_last_30m: 0, throughput_last_30m: null, trains: true, retains: true, zdr: false, quantizations: ['fp4', 'fp8'], service_tiers: ['priority'], endpoint_count: 1, endpoints: [{}] }
 ]
 // Per-model provider overrides for the stale-pin scenario (section 5.5).
 const PROVIDERS_BY_MODEL = {}
 
-let SERVED_VERSION = '1.2.0'
+let SERVED_VERSION = '1.3.0'
 const calls = []
 const snapshot = () => ({
   ok: true,
@@ -237,12 +237,31 @@ fireEvent.click(header('Context'))
 check('clicking the Context header sorts by context', firstRow().includes('anthropic'), firstRow())
 fireEvent.click(header('Cache $/M'))
 check('clicking the Cache $/M header sorts by cache price', firstRow().includes('amazon-bedrock'), firstRow())
+fireEvent.click(header('Cache $/M'))
+check('clicking Cache $/M again reverses to most expensive', firstRow().includes('anthropic'), firstRow())
 fireEvent.click(header('Out $/M'))
 check('clicking the Out $/M header sorts by output price', firstRow().includes('amazon-bedrock'), firstRow())
+fireEvent.click(header('Out $/M'))
+check('clicking Out $/M again reverses the order', firstRow().includes('anthropic'), firstRow())
 fireEvent.click(header('In $/M'))
 check('clicking the In $/M header sorts by input price', firstRow().includes('google-vertex'), firstRow())
-check('the active column carries a direction arrow', header('In $/M').textContent.includes('▴'), header('In $/M').textContent)
+check('the active column carries an ascending arrow', header('In $/M').textContent.includes('▴'), header('In $/M').textContent)
 check('the active column is marked', header('In $/M').getAttribute('data-active') === 'true')
+fireEvent.click(header('In $/M'))
+check('a second click flips In $/M to descending', firstRow().includes('anthropic'), firstRow())
+check('the arrow flips with the direction', header('In $/M').textContent.includes('▾'), header('In $/M').textContent)
+fireEvent.click(header('In $/M'))
+check('a third click returns to ascending', firstRow().includes('google-vertex'), firstRow())
+fireEvent.click(header('Context'))
+check('Context opens descending (largest first)', firstRow().includes('anthropic'), firstRow())
+fireEvent.click(header('Context'))
+check('Context flips to smallest first', firstRow().includes('amazon-bedrock'), firstRow())
+fireEvent.click(header('T/s'))
+check('throughput opens fastest first', firstRow().includes('google-vertex'), firstRow())
+fireEvent.click(header('T/s'))
+check('throughput flips to slowest first', firstRow().includes('amazon-bedrock'), firstRow())
+check('missing throughput still sorts last in both directions',
+  rows().at(-1)?.textContent.includes('Anthropic'), rows().at(-1)?.textContent.slice(0, 40))
 fireEvent.change(providerSort(), { target: { value: 'price' } })
 
 const filter = Array.from(view.container.querySelectorAll('input'))
@@ -264,6 +283,36 @@ check('pinned-only shows just the ticked provider',
   rows().length === 1 && rows()[0].textContent.includes('google-vertex'), String(rows().length))
 fireEvent.click(chipButton('Pinned only'))
 check('unfiltered again shows every provider', rows().length === 3, String(rows().length))
+
+const pickerSelect = (optionValue) => selects().find((s) => Array.from(s.options).some((o) => o.value === optionValue))
+const retentionSelect = () => pickerSelect('no_training')
+const quantSelect = () => pickerSelect('fp4')
+check('retention filter rendered', Boolean(retentionSelect()))
+check('quantization filter rendered', Boolean(quantSelect()))
+
+fireEvent.change(retentionSelect(), { target: { value: 'no_training' } })
+check('no-training filter hides the provider that trains', rows().length === 2 && !rows().some((r) => r.textContent.includes('Anthropic')),
+  rows().map((r) => r.textContent.slice(0, 30)).join(' | '))
+fireEvent.change(retentionSelect(), { target: { value: 'no_retention' } })
+check('no-retention filter also hides the provider that keeps prompts', rows().length === 1 && rows()[0].textContent.includes('google-vertex'),
+  String(rows().length))
+fireEvent.change(retentionSelect(), { target: { value: 'zdr' } })
+check('zero-retention filter keeps only ZDR providers', rows().length === 1 && rows()[0].textContent.includes('google-vertex'), String(rows().length))
+fireEvent.change(retentionSelect(), { target: { value: 'any' } })
+check('clearing the retention filter restores every provider', rows().length === 3, String(rows().length))
+check('a provider that trains is badged', rows().some((r) => r.textContent.includes('trains')), rows().map((r) => r.textContent.slice(0, 40)).join(' | '))
+check('a provider that retains prompts is badged', rows().some((r) => r.textContent.includes('retains')), 'ok')
+
+fireEvent.change(quantSelect(), { target: { value: 'fp8' } })
+check('fp8 filter keeps only fp8 providers', rows().length === 2 && !rows().some((r) => r.textContent.includes('Google')),
+  rows().map((r) => r.textContent.slice(0, 24)).join(' | '))
+fireEvent.change(quantSelect(), { target: { value: 'fp4' } })
+check('fp4 filter narrows to the one fp4 provider', rows().length === 1 && rows()[0].textContent.includes('Anthropic'), String(rows().length))
+fireEvent.change(quantSelect(), { target: { value: 'unknown' } })
+check('unknown-quantization filter matches providers with no quant listed', rows().length === 1 && rows()[0].textContent.includes('Google'),
+  String(rows().length))
+fireEvent.change(quantSelect(), { target: { value: 'any' } })
+check('clearing the quantization filter restores every provider', rows().length === 3, String(rows().length))
 
 fireEvent.change(selects()[selects().length - 1], { target: { value: 'latency' } })
 
@@ -385,7 +434,7 @@ await waitFor(() => {
   if (!text().includes('Restart Hermes')) throw new Error('stale-backend warning missing')
 })
 check('warns when the gateway serves an older plugin version',
-  text().includes('still running v1.0.0') && text().includes('v1.2.0'),
+  text().includes('still running v1.0.0') && text().includes('v1.3.0'),
   text().match(/This page is v[^.]+\./)?.[0] || 'none')
 
 cleanup()

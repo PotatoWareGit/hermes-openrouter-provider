@@ -175,12 +175,17 @@ def _endpoint_stats(model: str) -> list[dict[str, Any]]:
             if not isinstance(row, dict):
                 continue
             stats = row.get("stats") if isinstance(row.get("stats"), dict) else {}
+            policy_raw = row.get("data_policy")
+            policy = policy_raw if isinstance(policy_raw, dict) else {}
             out.append({
                 "provider_slug": str(row.get("provider_slug") or ""),
                 "service_tier": row.get("service_tier"),
                 "quantization": row.get("quantization"),
                 "throughput": _number(stats.get("p50_throughput")),
                 "latency": _number(stats.get("p50_latency")),
+                "trains": policy.get("training") is True or policy.get("trainingOpenRouter") is True,
+                "retains": policy.get("retainsPrompts") is True,
+                "zdr": row.get("is_zdr") is True,
             })
         return out
 
@@ -299,7 +304,7 @@ def providers_for_model(model: str) -> dict[str, Any]:
     providers = [grouped[slug] for slug in order]
 
     # Throughput/latency: per-endpoint from the stats feed, best value per provider.
-    stats_by_slug: dict[str, dict[str, list[float]]] = {}
+    stats_by_slug: dict[str, dict[str, Any]] = {}
     try:
         for stats in _endpoint_stats(model):
             # The feed's provider_slug carries the variant ("baseten/fast",
@@ -307,11 +312,17 @@ def providers_for_model(model: str) -> dict[str, Any]:
             slug = (stats.get("provider_slug") or "").split("/", 1)[0]
             if not slug:
                 continue
-            bucket = stats_by_slug.setdefault(slug, {"throughput": [], "latency": []})
+            bucket = stats_by_slug.setdefault(
+                slug, {"throughput": [], "latency": [], "trains": False, "retains": False, "zdr": [], "seen": 0}
+            )
+            bucket["seen"] += 1
             if stats.get("throughput") is not None:
                 bucket["throughput"].append(stats["throughput"])
             if stats.get("latency") is not None:
                 bucket["latency"].append(stats["latency"])
+            bucket["trains"] = bucket["trains"] or bool(stats.get("trains"))
+            bucket["retains"] = bucket["retains"] or bool(stats.get("retains"))
+            bucket["zdr"].append(bool(stats.get("zdr")))
     except Exception as exc:  # undocumented feed: never fail the request over it
         log.debug("openrouter-provider-picker: no stats for %s (%s)", model, exc)
 
@@ -328,6 +339,12 @@ def providers_for_model(model: str) -> dict[str, Any]:
             throughputs = stats.get("throughput", [])
         if not latencies:
             latencies = stats.get("latency", [])
+        # Retention is the provider's weakest endpoint: one endpoint that trains or
+        # keeps prompts is enough to matter. ZDR only when every endpoint is.
+        zdr_flags = stats.get("zdr") or []
+        row["trains"] = bool(stats.get("trains"))
+        row["retains"] = bool(stats.get("retains"))
+        row["zdr"] = bool(zdr_flags) and all(zdr_flags)
         row["min_prompt_price"] = min(prompts) if prompts else None
         row["min_completion_price"] = min(completions) if completions else None
         row["min_cache_price"] = min(caches) if caches else None

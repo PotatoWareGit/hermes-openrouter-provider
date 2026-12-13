@@ -23,7 +23,7 @@ const ID = 'openrouter-provider-picker'
 // gateway process, so after an upgrade the UI can be newer than the backend it
 // talks to; comparing these two tells the user to restart instead of leaving
 // them staring at columns of dashes.
-const PLUGIN_VERSION = '1.2.0'
+const PLUGIN_VERSION = '1.3.0'
 
 const EN = {
   title: 'Provider Routing',
@@ -64,6 +64,17 @@ const EN = {
   sortUptime: 'Uptime',
   sortThroughput: 'Throughput',
   sortName: 'Provider',
+  sortAscending: 'ascending',
+  sortDescending: 'descending',
+  retentionLabel: 'Data',
+  retentionAny: 'Any data policy',
+  retentionNoTraining: 'No training',
+  retentionNoRetention: 'No training or retention',
+  retentionZdr: 'Zero retention only',
+  quantLabel: 'Quant',
+  quantAny: 'Any quantization',
+  trainsBadge: 'trains',
+  retainsBadge: 'retains',
   pinnedOnly: 'Pinned only',
   hideDown: 'Hide 0% uptime',
   noProvidersMatch: 'No providers match these filters.',
@@ -203,8 +214,13 @@ function throughputLabel(tokensPerSecond) {
   return tokensPerSecond >= 100 ? String(Math.round(tokensPerSecond)) : tokensPerSecond.toFixed(1)
 }
 
-/** Stable sort over provider rows; nulls sort last so a missing metric never leads. */
-function sortProviderRows(rows, mode) {
+/** Default direction per column: prices cheapest-first, health/speed best-first. */
+const SORT_DEFAULT_DIR = { price: 'asc', cache: 'asc', priceOut: 'asc', name: 'asc', context: 'desc', uptime: 'desc', throughput: 'desc' }
+
+/** Stable sort over provider rows; nulls sort last regardless of direction. */
+function sortProviderRows(rows, sort) {
+  const mode = typeof sort === 'string' ? sort : sort?.mode
+  const dir = (typeof sort === 'object' && sort?.dir) || SORT_DEFAULT_DIR[mode] || 'asc'
   const pick = {
     price: (row) => row.min_prompt_price,
     cache: (row) => row.min_cache_price,
@@ -214,8 +230,13 @@ function sortProviderRows(rows, mode) {
     throughput: (row) => row.throughput_last_30m
   }[mode]
   const copy = [...rows]
-  if (!pick) return copy.sort((a, b) => String(a.name).localeCompare(String(b.name)))
-  const ascending = mode === 'price' || mode === 'priceOut' || mode === 'cache'
+  if (!pick) {
+    return copy.sort((a, b) => {
+      const cmp = String(a.name).localeCompare(String(b.name))
+      return dir === 'desc' ? -cmp : cmp
+    })
+  }
+  const ascending = dir !== 'desc'
   return copy.sort((a, b) => {
     const av = pick(a)
     const bv = pick(b)
@@ -455,6 +476,8 @@ function ProviderLine({ provider, checked, onToggle, showThroughput }) {
         children: [
           jsx('span', { children: provider.name }),
           jsx(Badge, { variant: 'outline', size: 'xs', children: provider.slug }),
+          provider.trains ? jsx(Badge, { variant: 'muted', size: 'xs', title: 'trains on your prompts', children: t('trainsBadge') }) : null,
+          provider.retains ? jsx(Badge, { variant: 'muted', size: 'xs', title: 'retains prompts', children: t('retainsBadge') }) : null,
           provider.unavailable
             ? jsx(Badge, { variant: 'muted', size: 'xs', children: t('unavailable') })
             : provider.endpoint_count > 1
@@ -500,6 +523,9 @@ function staleRows(pinnedSlugs, providers) {
       service_tiers: [],
       endpoint_count: 0,
       endpoints: [],
+      trains: false,
+      retains: false,
+      zdr: false,
       unavailable: true
     }))
 }
@@ -546,7 +572,9 @@ function normalizeProvider(raw) {
 function ProviderPicker({ providers, pinnedSlugs, onToggle }) {
   const t = usePluginI18n(ID)
   const [needle, setNeedle] = useState('')
-  const [sort, setSort] = useState('price')
+  const [sort, setSort] = useState({ mode: 'price', dir: 'asc' })
+  const [retention, setRetention] = useState('any')
+  const [quant, setQuant] = useState('any')
   const [pinnedOnly, setPinnedOnly] = useState(false)
   const [hideDown, setHideDown] = useState(false)
 
@@ -555,15 +583,32 @@ function ProviderPicker({ providers, pinnedSlugs, onToggle }) {
     return sortProviderRows([...live, ...staleRows(pinnedSlugs, live)], sort)
   }, [providers, pinnedSlugs, sort])
 
+  const quantOptions = useMemo(() => {
+    const known = new Set()
+    let unknown = false
+    for (const row of rows) {
+      if (row.quantizations?.length) row.quantizations.forEach((value) => known.add(value))
+      else if (!row.unavailable) unknown = true
+    }
+    return [...[...known].sort(), ...(unknown ? ['unknown'] : [])]
+  }, [rows])
+
   const visible = useMemo(() => {
     const term = needle.trim().toLowerCase()
     return rows.filter((row) => {
       if (pinnedOnly && !pinnedSlugs.includes(row.slug)) return false
       if (hideDown && row.uptime_last_30m === 0) return false
+      if (retention === 'no_training' && row.trains) return false
+      if (retention === 'no_retention' && (row.trains || row.retains)) return false
+      if (retention === 'zdr' && row.zdr !== true) return false
+      if (quant !== 'any') {
+        const list = row.quantizations || []
+        if (quant === 'unknown' ? list.length > 0 : !list.includes(quant)) return false
+      }
       if (!term) return true
       return `${row.name} ${row.slug}`.toLowerCase().includes(term)
     })
-  }, [rows, needle, pinnedOnly, hideDown, pinnedSlugs])
+  }, [rows, needle, pinnedOnly, hideDown, retention, quant, pinnedSlugs])
 
   const hasThroughput = useMemo(
     () => rows.some((row) => typeof row.throughput_last_30m === 'number' && row.throughput_last_30m > 0),
@@ -580,15 +625,31 @@ function ProviderPicker({ providers, pinnedSlugs, onToggle }) {
     ['name', t('sortName')]
   ]
 
+  const retentions = [
+    ['any', t('retentionAny')],
+    ['no_training', t('retentionNoTraining')],
+    ['no_retention', t('retentionNoRetention')],
+    ['zdr', t('retentionZdr')]
+  ]
+
+  const changeSort = (mode) => {
+    setSort((current) =>
+      current.mode === mode
+        ? { mode, dir: current.dir === 'asc' ? 'desc' : 'asc' }
+        : { mode, dir: SORT_DEFAULT_DIR[mode] || 'asc' }
+    )
+  }
+
   const headerCell = (label, mode, className) => {
-    const active = sort === mode
-    const arrow = active ? (mode === 'price' || mode === 'priceOut' || mode === 'cache' ? ' ▴' : ' ▾') : ''
+    const active = sort.mode === mode
+    const arrow = active ? (sort.dir === 'asc' ? ' ▴' : ' ▾') : ''
     return jsx('button', {
       type: 'button',
       className,
       'data-active': active,
-      'aria-label': `${label} — sort by this column`,
-      onClick: () => setSort(mode),
+      'aria-label': `${label} — sort by this column, then flip direction`,
+      title: active ? `${t(sort.dir === 'asc' ? 'sortAscending' : 'sortDescending')} — click to flip` : `${label} — click to sort`,
+      onClick: () => changeSort(mode),
       children: `${label}${arrow}`
     }, mode)
   }
@@ -606,7 +667,24 @@ function ProviderPicker({ providers, pinnedSlugs, onToggle }) {
             containerClassName: 'flex-1',
             'aria-label': t('providerFilter')
           }),
-          jsx(ChoiceSelect, { value: sort, onChange: setSort, items: sortItems, width: 'w-40' }),
+          jsx(ChoiceSelect, {
+            value: sort.mode,
+            onChange: changeSort,
+            items: sortItems,
+            width: 'w-40'
+          }),
+          jsx(ChoiceSelect, {
+            value: retention,
+            onChange: setRetention,
+            items: retentions,
+            width: 'w-44'
+          }),
+          jsx(ChoiceSelect, {
+            value: quant,
+            onChange: setQuant,
+            items: [['any', t('quantAny')], ...quantOptions.map((value) => [value, value])],
+            width: 'w-36'
+          }),
           jsx(Chip, { on: pinnedOnly, onClick: () => setPinnedOnly(!pinnedOnly), children: t('pinnedOnly') }),
           jsx(Chip, { on: hideDown, onClick: () => setHideDown(!hideDown), children: t('hideDown') })
         ]
