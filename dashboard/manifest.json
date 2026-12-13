@@ -3,7 +3,7 @@
   "label": "Provider Routing",
   "description": "Pick which upstream providers serve each OpenRouter model. Writes provider_routing.models.<id> into config.yaml, which Hermes applies per request.",
   "icon": "server-process",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "tab": {
     "hidden": true
   },

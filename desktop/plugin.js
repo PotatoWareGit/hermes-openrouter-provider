@@ -495,6 +495,45 @@ function staleRows(pinnedSlugs, providers) {
     }))
 }
 
+/**
+ * Fill a provider row's numbers from its own `endpoints` when the backend did not
+ * aggregate them.
+ *
+ * The dashboard API module is imported once per gateway process, so a plugin
+ * upgrade can leave an older `providers_for_model` serving this page until the
+ * gateway restarts. Older payloads still carry every endpoint's own pricing,
+ * quantization and uptime, so the table can show real numbers either way
+ * instead of a column of dashes.
+ */
+function normalizeProvider(raw) {
+  const endpoints = Array.isArray(raw.endpoints) ? raw.endpoints : []
+  const numbers = (pick) =>
+    endpoints
+      .map(pick)
+      .filter((value) => typeof value === 'number' && Number.isFinite(value))
+  const prices = (key) =>
+    endpoints
+      .map((endpoint) => endpoint?.pricing?.[key])
+      .filter((value) => typeof value === 'number' && Number.isFinite(value))
+  const lowest = (values) => (values.length ? Math.min(...values) : null)
+  const highest = (values) => (values.length ? Math.max(...values) : null)
+  const quantizations =
+    Array.isArray(raw.quantizations) && raw.quantizations.length
+      ? raw.quantizations
+      : [...new Set(endpoints.map((endpoint) => endpoint?.quantization).filter((q) => q && q !== 'unknown'))]
+
+  return {
+    ...raw,
+    min_prompt_price: raw.min_prompt_price ?? lowest(prices('prompt')),
+    min_completion_price: raw.min_completion_price ?? lowest(prices('completion')),
+    min_cache_price: raw.min_cache_price ?? lowest(prices('cache')),
+    uptime_last_30m: raw.uptime_last_30m ?? highest(numbers((endpoint) => endpoint?.uptime_last_30m)),
+    throughput_last_30m: raw.throughput_last_30m ?? highest(numbers((endpoint) => endpoint?.throughput_last_30m)),
+    quantizations,
+    endpoint_count: raw.endpoint_count ?? endpoints.length
+  }
+}
+
 function ProviderPicker({ providers, pinnedSlugs, onToggle }) {
   const t = usePluginI18n(ID)
   const [needle, setNeedle] = useState('')
@@ -502,10 +541,10 @@ function ProviderPicker({ providers, pinnedSlugs, onToggle }) {
   const [pinnedOnly, setPinnedOnly] = useState(false)
   const [hideDown, setHideDown] = useState(false)
 
-  const rows = useMemo(
-    () => sortProviderRows([...providers, ...staleRows(pinnedSlugs, providers)], sort),
-    [providers, pinnedSlugs, sort]
-  )
+  const rows = useMemo(() => {
+    const live = providers.map(normalizeProvider)
+    return sortProviderRows([...live, ...staleRows(pinnedSlugs, live)], sort)
+  }, [providers, pinnedSlugs, sort])
 
   const visible = useMemo(() => {
     const term = needle.trim().toLowerCase()

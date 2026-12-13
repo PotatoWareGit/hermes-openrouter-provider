@@ -332,6 +332,49 @@ const staleSave = calls.filter((c) => c.method === 'PUT' && c.body?.model === ST
 check('unticking the stale slug clears the pin', JSON.stringify(staleSave.body) === JSON.stringify({ model: STALE, entry: {} }),
   JSON.stringify(staleSave.body))
 
+// -- 5.6 a legacy backend payload (1.0.x) still renders real numbers ---------
+// The dashboard module loads once per gateway process, so an upgraded UI can
+// talk to an older providers_for_model for a while. Those payloads carry each
+// endpoint's own pricing/quantization/uptime but no provider-level aggregates.
+const LEGACY = 'legacy/model-1'
+PINS[LEGACY] = { only: ['hashicorp'] }
+MODELS.push({ id: LEGACY, name: 'Legacy: Model 1' })
+PROVIDERS_BY_MODEL[LEGACY] = [
+  {
+    slug: 'hashicorp',
+    name: 'Hashicorp',
+    context_length: 8192,
+    min_prompt_price: 0.000002,
+    endpoints: [
+      { tag: 'hashicorp/fp8', context_length: 8192, quantization: 'fp8', service_tier: null,
+        pricing: { prompt: 0.000002, completion: 0.000009 }, status: 0, uptime_last_30m: 97.5 },
+      { tag: 'hashicorp/fp4', context_length: 8192, quantization: 'fp4', service_tier: null,
+        pricing: { prompt: 0.000001, completion: 0.000004 }, status: 0, uptime_last_30m: 91 }
+    ]
+  }
+]
+
+fireEvent.click(Array.from(view.container.querySelectorAll('button')).find((b) => b.textContent.includes('Refresh')))
+await waitFor(() => {
+  if (!text().includes(LEGACY)) throw new Error('legacy pin not painted')
+})
+fireEvent.change(view.container.querySelector('.orpp-pin ~ * input, input'), { target: { value: 'legacy' } })
+fireEvent.change(view.container.querySelector('input'), { target: { value: 'legacy' } })
+await waitFor(() => {
+  const row = Array.from(view.container.querySelectorAll('button')).find((b) => b.textContent.includes(LEGACY))
+  if (!row) throw new Error('legacy model row missing')
+})
+fireEvent.click(Array.from(view.container.querySelectorAll('button')).find((b) => b.textContent.includes(LEGACY)))
+await waitFor(() => {
+  if (!rows().some((r) => r.textContent.includes('hashicorp'))) throw new Error('legacy provider row missing')
+})
+const legacyRow = rows().find((r) => r.textContent.includes('hashicorp')).textContent
+check('legacy payload: output price derived from endpoints', legacyRow.includes('$4.00'), legacyRow)
+check('legacy payload: quantization derived from endpoints', legacyRow.includes('fp8, fp4'), legacyRow)
+check('legacy payload: uptime derived from endpoints', legacyRow.includes('98%'), legacyRow)
+check('legacy payload: endpoint count shown', legacyRow.includes('×2'), legacyRow)
+
+
 cleanup()
 
 // -- 6. status-bar chip -----------------------------------------------------
