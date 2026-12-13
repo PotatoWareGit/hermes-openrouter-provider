@@ -13,16 +13,17 @@
 
 name: openrouter-provider-picker          # matches plugin.yaml, and the runtime id in desktop/plugin.js
 repo: https://github.com/PotatoWareGit/hermes-openrouter-provider
-sha: c007874ddc9931b3caf6fe5bbcc9691f1da37ce3
+sha: d39df36e1987c1ca5a7c62f4dc1d5140e813d45f
 description: >-
   Pick which upstream providers serve each OpenRouter model, per model, from a
   desktop UI (Settings ▸ Plugins ▸ Provider Routing) or an agent tool. The UI
   lists each model's upstream providers in an OpenRouter-style table — context,
   quantization, input, cache-read and output price per million tokens, 30-minute
-  uptime, p50 throughput/latency — sortable by price, cache price, output price,
-  context, uptime or throughput, filterable by name/slug, with "pinned only" and
-  "hide 0% uptime" views, and supports a whitelist, a blacklist and a per-model
-  sort override. Writes provider_routing
+  uptime, p50 throughput/latency — sortable both ways (a header flips
+  ascending/descending), filterable by name/slug, quantization and data policy
+  (no training, no training or retention, zero retention only), with "pinned
+  only" and "hide 0% uptime" views, and supports a whitelist, a blacklist and a
+  per-model sort override. Writes provider_routing
   and provider_routing.models.<id> into the active profile's config.yaml — the
   keys Hermes already sends as OpenRouter's `provider` request field, and which
   `hermes config set` cannot address because model ids contain dots. A pin naming
@@ -31,8 +32,8 @@ description: >-
   ignores caller routing).
   Disclosure — network calls to public, unauthenticated openrouter.ai endpoints
   (/api/v1/models, /api/v1/models/<id>/endpoints, and the model page's stats
-  feed /api/frontend/v1/stats/endpoint for throughput/latency, best-effort)
-  to build the model and provider lists, cached in-process; reads and rewrites config.yaml in the active profile; no
+  feed /api/frontend/v1/stats/endpoint for throughput, latency and data policy,
+  best-effort) to build the model and provider lists, cached in-process; reads and rewrites config.yaml in the active profile; no
   telemetry, no credentials, no third-party services beyond OpenRouter.
 maintainer: PotatoWareGit
 tier: community
