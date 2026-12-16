@@ -47,7 +47,7 @@ def _backend() -> Any:
     return module
 
 
-TOOL_SCHEMA = {
+TOOL_SCHEMA: dict[str, Any] = {
     "name": "openrouter_provider_routing",
     "description": (
         "Read or change OpenRouter provider routing for the active profile. This is the "
@@ -183,8 +183,15 @@ def register(ctx) -> None:
         logger.warning("openrouter-provider-picker: backend unavailable, tool not registered: %s", exc)
         return
 
-    def handler(**_kwargs: Any) -> str:
-        return _handle(**_kwargs)
+    # tools/registry.py dispatches every handler as ``handler(args, **kwargs)``, so the
+    # request body arrives positionally and dispatch metadata (task_id, session_id, ...)
+    # arrives as kwargs. Keep only the routing knobs the backend understands.
+    def handler(args: Any = None, **_kwargs: Any) -> str:
+        payload: dict[str, Any] = dict(args) if isinstance(args, dict) else {}
+        payload.update(_kwargs)
+        allowed = set(TOOL_SCHEMA["parameters"]["properties"])
+        payload = {k: v for k, v in payload.items() if k in allowed}
+        return _handle(**payload)
 
     ctx.register_tool(
         name="openrouter_provider_routing",
