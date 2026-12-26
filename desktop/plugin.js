@@ -23,7 +23,7 @@ const ID = 'openrouter-provider-picker'
 // gateway process, so after an upgrade the UI can be newer than the backend it
 // talks to; comparing these two tells the user to restart instead of leaving
 // them staring at columns of dashes.
-const PLUGIN_VERSION = '1.3.0'
+const PLUGIN_VERSION = '1.3.1'
 
 const EN = {
   title: 'Provider Routing',
