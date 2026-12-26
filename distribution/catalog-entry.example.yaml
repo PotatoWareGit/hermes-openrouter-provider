@@ -13,7 +13,7 @@
 
 name: openrouter-provider-picker          # matches plugin.yaml, and the runtime id in desktop/plugin.js
 repo: https://github.com/PotatoWareGit/hermes-openrouter-provider
-sha: d39df36e1987c1ca5a7c62f4dc1d5140e813d45f
+sha: 762e5ee893edf8f8151ea5d0ea7e7f783f68f5dd
 description: >-
   Pick which upstream providers serve each OpenRouter model, per model, from a
   desktop UI (Settings ▸ Plugins ▸ Provider Routing) or an agent tool. The UI
