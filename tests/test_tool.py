@@ -49,7 +49,9 @@ try:
     handler = captured["handler"]
 
     def call(label, **kwargs):
-        out = json.loads(handler(**kwargs))
+        # tools/registry.py calls ``handler(args, **dispatch_kwargs)``; keep the test on
+        # that contract so a kwargs-only handler cannot slip back in.
+        out = json.loads(handler(kwargs, task_id="test-task"))
         print(f"\n--- {label} -> ok={out.get('ok')}")
         if out.get("ok"):
             for key in ("models", "flat"):
